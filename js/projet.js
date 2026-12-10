@@ -109,10 +109,10 @@
         await this.ecrire(d, `${nom}.json`, json);
         return `${e.video}/prises/${nom}.wav`;
       }
-      if (wav) telecharger(`${nom}.wav`, wav);
-      telecharger(`${nom}.json`, json);
+      // Un seul téléchargement : Chrome bloque souvent le deuxième. Le bilan est déjà dans le WAV.
+      telecharger(`${nom}.wav`, wav);
       this.prisesLocales = [{ nom: `${nom}.wav`, duree: bilan.duree, couverture: bilan.couverture_pct }, ...(this.prisesLocales || [])];
-      return "téléchargements";
+      return `Téléchargements/${nom}.wav (bilan inclus)`;
     },
     async ecrireNote(e, nomFichier, texte) {
       const blob = new Blob([texte], { type: "text/markdown" });

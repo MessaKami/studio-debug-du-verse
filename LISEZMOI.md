@@ -42,7 +42,12 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
 | `+` `−` | Tempo |
 
 - Si tu ralentis, le texte t'attend. L'indicateur et la jauge te disent si tu vas trop vite ou trop lentement.
+- **La bande te suit** : si tu lis plus vite qu'elle, elle accélère (jusqu'à 1,6 fois son tempo) et l'indicateur
+  passe au bleu. Décoche « La bande me suit » pour un défilement fixe.
+- **Ton tempo** s'affiche pendant la prise, dans la même unité que le réglage. À la fin, si tu lisais à un autre
+  tempo que la bande, le bouton **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
 - La prise est enregistrée en WAV 24 bits dans `<vidéo>\prises\`, avec son JSON (même format que le prompteur Python).
+  Sans dossier choisi, elle est téléchargée en un seul WAV : le bilan est rangé dedans.
 - Quand Claude réécrit le script, le studio le recharge tout seul.
 - **Carte de la prise** : à la fin, le sommaire se colore. Vert : phrase propre. Orange : reprise.
   Rouge : phrase sautée ou mal entendue. Survole une phrase pour voir sa durée réelle et sa durée prévue.
@@ -98,6 +103,9 @@ cd E:\StarCitizen\prompteur
 ```
 
 - `recaler_prise.py` réécoute le WAV avec Vosk, hors ligne, et récupère le temps exact de chaque mot.
+- Prise téléchargée (un WAV sans JSON) : donne le WAV à la place du JSON, le JSON est créé à côté.
+  `.venv\Scripts\python.exe recaler_prise.py "$env:USERPROFILE\Downloads\prise-AAAAMMJJ-HHMMSS.wav"`
+  Pour un WAV d'avant cette version (sans bilan dedans), ajoute `--script` suivi du chemin du script lu.
 - `exporter_montage.py` produit la voix nettoyée (la dernière lecture de chaque phrase), une timeline FCPXML,
   des marqueurs EDL pour Resolve gratuit, des sous-titres SRT et un rapport. Détails dans `prompteur\EXPORT-MONTAGE.md`.
 

@@ -30,12 +30,14 @@
     <div class="vumetre" title="Niveau du micro"><div id="vu-0"></div><div id="vu-1"></div></div>
   </div>
   <div class="groupe">
-    <label>Tempo <output id="valeur-tempo">160</output> mots/min
-      <input id="tempo" type="range" min="110" max="210" step="5" value="160">
+    <label>Tempo <output id="valeur-tempo">175</output> mots/min
+      <input id="tempo" type="range" min="110" max="240" step="5" value="175">
     </label>
+    <button id="adopter" class="adopter" hidden></button>
   </div>
   <div class="groupe options">
     <label><input id="attendre" type="checkbox" checked> Le texte m'attend</label>
+    <label title="Si tu lis plus vite que la bande, elle accélère pour te suivre"><input id="suivre" type="checkbox" checked> La bande me suit</label>
     <label><input id="enregistrer" type="checkbox" checked> Enregistrer la prise</label>
     <label><input id="montage" type="checkbox"> Repères de montage</label>
     <label title="Un lecteur fantôme lit le script tout seul : pour essayer sans micro"><input id="demo" type="checkbox"> Mode démo</label>
@@ -57,7 +59,7 @@
       <div id="tempo-etat" class="tempo-etat neutre">Prêt</div>
       <div class="jauge"><div class="zone-ok"></div><div id="curseur-jauge" class="curseur-jauge"></div>
         <span class="g">trop lent</span><span class="d">trop vite</span></div>
-      <div id="debit" class="debit">Ton débit : —</div>
+      <div id="debit" class="debit">Ton tempo : —</div>
     </div>
     <div class="lecture">
       <p id="phrase-courante" class="phrase-courante"></p>

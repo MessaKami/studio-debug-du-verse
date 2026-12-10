@@ -13,12 +13,16 @@
     return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
   }
 
-  // WAV mono PCM 24 bits
-  function encoderWav(morceaux, frequence) {
+  // WAV mono PCM 24 bits. Si `json` est fourni, il est ajouté dans un bloc « ddvb » après le son :
+  // les logiciels audio l'ignorent, et recaler_prise.py sait le relire.
+  function encoderWav(morceaux, frequence, json) {
     const total = morceaux.reduce((a, m) => a + m.length, 0);
-    const buf = new ArrayBuffer(44 + total * 3), v = new DataView(buf);
+    const extra = json ? new TextEncoder().encode(json) : null;
+    const bourrage = (total * 3) & 1;   // un bloc RIFF commence toujours sur un octet pair
+    const tailleExtra = extra ? bourrage + 8 + extra.length + (extra.length & 1) : 0;
+    const buf = new ArrayBuffer(44 + total * 3 + tailleExtra), v = new DataView(buf);
     const ecrire = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-    ecrire(0, "RIFF"); v.setUint32(4, 36 + total * 3, true); ecrire(8, "WAVE"); ecrire(12, "fmt ");
+    ecrire(0, "RIFF"); v.setUint32(4, 36 + total * 3 + tailleExtra, true); ecrire(8, "WAVE"); ecrire(12, "fmt ");
     v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
     v.setUint32(24, frequence, true); v.setUint32(28, frequence * 3, true); v.setUint16(32, 3, true);
     v.setUint16(34, 24, true); ecrire(36, "data"); v.setUint32(40, total * 3, true);
@@ -30,6 +34,11 @@
         v.setUint8(o, n & 255); v.setUint8(o + 1, (n >> 8) & 255); v.setUint8(o + 2, (n >> 16) & 255);
         o += 3;
       }
+    }
+    if (extra) {
+      o += bourrage;
+      ecrire(o, "ddvb"); v.setUint32(o + 4, extra.length, true);
+      new Uint8Array(buf, o + 8, extra.length).set(extra);
     }
     return new Blob([buf], { type: "audio/wav" });
   }
@@ -92,7 +101,7 @@
         couverture_pct: Math.round(100 * reconnus / Math.max(1, lus.length)),
         commence: this.commence.toISOString().slice(0, 19),
         moteur: "studio-navigateur (Web Speech)",
-        horodatage: "approximatif : lancer prompteur/recaler_prise.py avant exporter_montage.py",
+        horodatage: "approximatif : lancer prompteur/recaler_prise.py (sur le JSON ou sur le WAV) avant exporter_montage.py",
         evenements: this.evenements,
         entendu: this.finales,
         jetons: J.filter((j) => this.occurrences.has(j.i))
@@ -216,7 +225,8 @@
     reprise(jeton) { if (this.session) this.session.reprise(jeton); }
 
     // Termine la prise. Renvoie { bilan, wav (Blob|null), nom }
-    arreter() {
+    // `extra` : champs ajoutés au bilan avant qu'il soit rangé dans le WAV (ex. tempo_reel).
+    arreter(extra) {
       const s = this.session;
       if (!s) return null;
       if (this.demo) this.demo.arreter();
@@ -224,13 +234,12 @@
       this.session = null;
       const nom = `prise-${horodatage()}`;
       const frequence = this.ctx ? this.ctx.sampleRate : 48000;
-      let wav = null, duree = s.secondes();
-      if (this.morceaux && this.morceaux.length) {
-        duree = this.morceaux.reduce((a, m) => a + m.length, 0) / frequence;
-        wav = encoderWav(this.morceaux, frequence);
-      }
+      const audio = this.morceaux && this.morceaux.length ? this.morceaux : null;
+      const duree = audio ? audio.reduce((a, m) => a + m.length, 0) / frequence : s.secondes();
       this.morceaux = null; this.enregistre = false;
-      const bilan = s.terminer(wav ? `${nom}.wav` : null, frequence, duree);
+      const bilan = Object.assign(s.terminer(audio ? `${nom}.wav` : null, frequence, duree), extra);
+      // Le bilan voyage aussi dans le WAV : une prise téléchargée seule ne perd rien.
+      const wav = audio ? encoderWav(audio, frequence, JSON.stringify(bilan)) : null;
       return { bilan, wav, nom };
     }
   }

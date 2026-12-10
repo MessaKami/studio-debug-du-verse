@@ -169,3 +169,7 @@ dialog select { max-width: none; }
   .indicateurs { grid-template-columns: 1fr; }
   .debit { text-align: left; }
 }
+
+/* La bande te suit (tu lis plus vite que son tempo) */
+.tempo-etat.suit { background: rgba(88, 166, 255, .18); color: var(--accent); }
+.adopter { background: rgba(137, 87, 229, .25); border-color: #8957e5; }

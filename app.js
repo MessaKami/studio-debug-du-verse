@@ -8,14 +8,20 @@ const LATENCE = 0.5;        // retard moyen de la reconnaissance vocale (s)
 const ATTENTE_MAX = 1.2;    // avance maximale du texte quand « le texte m'attend »
 const TOLERANCE = 0.6;      // écart toléré (s) avant « trop vite » / « trop lent »
 const DECOMPTE = 3;         // secondes de décompte avant le premier mot
-const FENETRE_DEBIT = 15;   // secondes prises en compte pour mesurer ton débit
+const FENETRE_DEBIT = 15;   // secondes prises en compte pour mesurer ton tempo
+const SUIVI_SEUIL = 0.35;   // avance (s) à partir de laquelle la bande accélère pour te suivre
+const SUIVI_GAIN = 0.8;     // accélération par seconde d'avance
+const SUIVI_MAX = 1.6;      // la bande ne va jamais plus de 1,6 fois plus vite que son tempo
+const TEMPO_MIN = 110, TEMPO_MAX = 240;
 
 const $ = (id) => document.getElementById(id);
 const etat = {
   entree: null, chemin: null, modifie: 0, titre: "", scripts: new Map(),
   jetons: [], phrases: [], chapitres: [], reperes: [], duree: 0,
-  tempo: Number(localStorage.getItem("tempo") || 160),
+  tempo: Number(localStorage.getItem("tempo") || 175),
   attendre: true,
+  suivre: localStorage.getItem("suivre") !== "0",   // la bande accélère si tu lis plus vite qu'elle
+  vitesse: 1, tempos: [], dernierEchantillon: 0,
   court: false,          // la bande défile (prise ou répétition en cours)
   horloge: 0,            // temps cible courant sur la bande (s)
   debut: 0,              // jeton de départ de la prochaine prise
@@ -51,6 +57,20 @@ function jetonSousBarre() {
     if (J[m].debut <= etat.horloge) { res = m; bas = m + 1; } else haut = m - 1;
   }
   return res;
+}
+function debutJeton(j) {
+  return j < etat.jetons.length ? etat.jetons[j].debut : etat.duree;
+}
+function mediane(valeurs) {
+  if (!valeurs.length) return null;
+  const v = [...valeurs].sort((a, b) => a - b);
+  return v[v.length >> 1];
+}
+// Si tu lis plus vite que la bande, elle accélère pour te rattraper, sans jamais dépasser SUIVI_MAX.
+function vitesseBande() {
+  if (!etat.suivre || etat.horloge < etat.jetons[etat.debut].debut) return 1;
+  const avance = etat.ecartLisse - SUIVI_SEUIL;
+  return avance > 0 ? 1 + Math.min(SUIVI_MAX - 1, avance * SUIVI_GAIN) : 1;
 }
 function tempsLecteur() {
   const J = etat.jetons;
@@ -410,6 +430,9 @@ async function demarrer() {
   etat.lecteur = etat.debut;
   etat.ecartLisse = 0;
   etat.historique = [];
+  etat.tempos = []; etat.dernierEchantillon = 0; etat.vitesse = 1;
+  $("adopter").hidden = true;
+  $("debit").textContent = "Ton tempo : —";
   etat.debutReel = performance.now() / 1000;
   etat.horloge = etat.jetons[etat.debut].debut - DECOMPTE;
   etat.suivi = { phrase: etat.jetons[etat.debut].s, tEntree: etat.debutReel + DECOMPTE, reprises: new Map(),
@@ -431,7 +454,9 @@ async function demarrer() {
 }
 
 async function arreter() {
-  const res = moteur.arreter();
+  // Ton tempo sur la prise : médiane des mesures (une par seconde), rangée dans le bilan.
+  const tempoPrise = etat.tempos.length >= 5 ? mediane(etat.tempos) : null;
+  const res = moteur.arreter(tempoPrise ? { tempo_reel: Math.round(tempoPrise), tempo_bande: etat.tempo } : undefined);
   const suivi = etat.suivi;
   etat.suivi = null;
   arreterLocal();
@@ -443,8 +468,10 @@ async function arreter() {
   }
   etat.dernierePrise = { nom: res.nom, bilan: res.bilan, suivi, entree: etat.entree, titre: etat.titre };
   colorerSommaire(res.bilan, suivi);
-  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi`);
-  else toast(`${$("demo").checked ? "Démo" : "Répétition"} terminée · ${res.bilan.couverture_pct} % du texte suivi`);
+  const infoTempo = tempoPrise ? ` · ton tempo : ${Math.round(tempoPrise)}` : "";
+  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}`);
+  else toast(`${$("demo").checked ? "Démo" : "Répétition"} terminée · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}`);
+  if (tempoPrise && Math.abs(tempoPrise - etat.tempo) >= 8) proposerTempo(tempoPrise);
   afficherPrises(await Projet.listerPrises(etat.entree));
   if (IA.actif() && $("ia-debrief-auto").checked && suivi && suivi.stats.length >= 2) lancerDebrief();
 }
@@ -462,6 +489,17 @@ function arreterLocal() {
   b.innerHTML = "▶ Démarrer <kbd>Espace</kbd>";
   $("decompte").textContent = "";
   definirEtat("neutre", "Arrêté");
+}
+
+// Après une prise, propose de régler la bande sur ton tempo réel.
+function proposerTempo(t) {
+  const v = Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, Math.round(t / 5) * 5));
+  if (v === etat.tempo) return;
+  const b = $("adopter");
+  b.textContent = `Adopter mon tempo : ${v}`;
+  b.title = `Pendant la prise, tu lisais au tempo ${Math.round(t)} (bande : ${etat.tempo})`;
+  b.hidden = false;
+  b.onclick = () => { b.blur(); b.hidden = true; changerTempo(v); toast(`Tempo réglé sur ${v}`); };
 }
 
 // Carte de la prise : chaque phrase du sommaire prend une couleur (vert ok, orange reprise, rouge sautée).
@@ -596,6 +634,7 @@ function majTempo(dt) {
   etat.ecartLisse += (ecart - etat.ecartLisse) * Math.min(1, dt * 2.5);
   const e = etat.ecartLisse;
   if (etat.attente) definirEtat("attention", "Le texte t'attend");
+  else if (etat.vitesse > 1.05) definirEtat("suit", "La bande te suit");
   else if (Math.abs(e) <= TOLERANCE) definirEtat("ok", "Dans le tempo");
   else if (e > 0) definirEtat(e > 2 ? "alerte" : "attention", `Trop vite (+${e.toFixed(1)} s)`);
   else definirEtat(e < -2 ? "alerte" : "attention", `Trop lent (${e.toFixed(1)} s)`);
@@ -610,14 +649,16 @@ function majTempo(dt) {
     const [t0, j0] = etat.historique[0];
     const [t1, j1] = etat.historique[etat.historique.length - 1];
     if (t1 - t0 > 3 && j1 > j0) {
-      const mots = J.slice(j0, j1).filter((j) => j.n.length).length;
-      $("debit").textContent = `Ton débit : ${Math.round(mots / (t1 - t0) * 60)} mots/min (cible ${etat.tempo})`;
+      // Ton tempo, dans la même unité que le réglage : la vitesse à laquelle tu avances dans le plan de la bande.
+      const tempoReel = etat.tempo * (debutJeton(j1) - debutJeton(j0)) / (t1 - t0);
+      $("debit").textContent = `Ton tempo : ${Math.round(tempoReel)} (bande ${etat.tempo})`;
+      if (maintenant - etat.dernierEchantillon >= 1) { etat.dernierEchantillon = maintenant; etat.tempos.push(tempoReel); }
     }
   }
 }
 
 function changerTempo(nouveau) {
-  nouveau = Math.max(110, Math.min(210, nouveau));
+  nouveau = Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, Math.round(nouveau)));
   if (nouveau === etat.tempo || !etat.jetons.length) return;
   const J = etat.jetons;
   const ancre = etat.court ? Math.min(etat.lecteur, J.length - 1) : etat.debut;
@@ -637,7 +678,8 @@ function image(maintenant) {
   const dt = Math.max(0, (maintenant - derniereImage) / 1000);
   derniereImage = maintenant;
   if (etat.court && etat.jetons.length) {
-    etat.horloge += dt;
+    etat.vitesse = vitesseBande();
+    etat.horloge += dt * etat.vitesse;
     etat.attente = false;
     const debutT = etat.jetons[etat.debut].debut;
     if (etat.attendre && etat.horloge > debutT) {
@@ -687,6 +729,8 @@ function brancher() {
   $("choix-canal").onchange = choisirMicro;
   $("tempo").oninput = (e) => changerTempo(Number(e.target.value));
   $("attendre").onchange = (e) => { etat.attendre = e.target.checked; };
+  $("suivre").checked = etat.suivre;
+  $("suivre").onchange = (e) => { etat.suivre = e.target.checked; localStorage.setItem("suivre", e.target.checked ? "1" : "0"); e.target.blur(); };
   $("montage").onchange = (e) => $("bande").classList.toggle("montrer-montage", e.target.checked);
   $("demo").onchange = (e) => { localStorage.setItem("demo", e.target.checked ? "1" : ""); e.target.blur(); };
   $("demarrer").onclick = (e) => { e.currentTarget.blur(); etat.court ? arreter() : demarrer(); };
