@@ -1,0 +1,782 @@
+"use strict";
+// Studio Debug du Verse : prompteur bande rythmo + suivi de la voix + réalisateur IA, tout dans le navigateur.
+
+// Réglages de la bande rythmo
+const PPS = 300;            // pixels par seconde sur la bande
+const POS_BARRE = 0.28;     // position horizontale de la barre de synchro
+const LATENCE = 0.5;        // retard moyen de la reconnaissance vocale (s)
+const ATTENTE_MAX = 1.2;    // avance maximale du texte quand « le texte m'attend »
+const TOLERANCE = 0.6;      // écart toléré (s) avant « trop vite » / « trop lent »
+const DECOMPTE = 3;         // secondes de décompte avant le premier mot
+const FENETRE_DEBIT = 15;   // secondes prises en compte pour mesurer ton débit
+
+const $ = (id) => document.getElementById(id);
+const etat = {
+  entree: null, chemin: null, modifie: 0, titre: "", scripts: new Map(),
+  jetons: [], phrases: [], chapitres: [], reperes: [], duree: 0,
+  tempo: Number(localStorage.getItem("tempo") || 160),
+  attendre: true,
+  court: false,          // la bande défile (prise ou répétition en cours)
+  horloge: 0,            // temps cible courant sur la bande (s)
+  debut: 0,              // jeton de départ de la prochaine prise
+  lecteur: 0,            // prochain jeton à dire, d'après la reconnaissance
+  ecartLisse: 0, attente: false,
+  historique: [], debutReel: 0,
+  spans: [], phraseAffichee: -1, spansPhrase: [],
+  suivi: null,           // phrases dites pendant la prise (pour le réalisateur IA)
+  dernierePrise: null,
+};
+const moteur = new MoteurStudio.Moteur(recevoir);
+
+// ---------------------------------------------------------------- utilitaires
+function formatDuree(s) {
+  if (s == null || isNaN(s)) return "—";
+  s = Math.max(0, Math.round(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+let minuteurToast = null;
+function toast(texte, erreur = false) {
+  const t = $("toast");
+  t.textContent = texte;
+  t.classList.toggle("erreur", erreur);
+  t.classList.add("visible");
+  clearTimeout(minuteurToast);
+  minuteurToast = setTimeout(() => t.classList.remove("visible"), erreur ? 6000 : 3500);
+}
+function jetonSousBarre() {
+  const J = etat.jetons;
+  let bas = 0, haut = J.length - 1, res = 0;
+  while (bas <= haut) {
+    const m = (bas + haut) >> 1;
+    if (J[m].debut <= etat.horloge) { res = m; bas = m + 1; } else haut = m - 1;
+  }
+  return res;
+}
+function tempsLecteur() {
+  const J = etat.jetons;
+  return etat.lecteur < J.length ? J[etat.lecteur].debut : etat.duree;
+}
+function echapper(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+// Markdown minimal (titres, listes, gras, italique) ; le texte est échappé avant.
+function markdownSimple(md) {
+  const enLigne = (s) => echapper(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g, "<em>$1</em>").replace(/`(.+?)`/g, "<code>$1</code>");
+  let html = "", liste = false;
+  for (const brute of md.split("\n")) {
+    const l = brute.trimEnd();
+    const item = l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/);
+    if (item) { if (!liste) { html += "<ul>"; liste = true; } html += `<li>${enLigne(item[1])}</li>`; continue; }
+    if (liste) { html += "</ul>"; liste = false; }
+    const h = l.match(/^#{1,6}\s+(.*)$/);
+    if (h) html += `<h4>${enLigne(h[1])}</h4>`;
+    else if (l.trim()) html += `<p>${enLigne(l)}</p>`;
+  }
+  return html + (liste ? "</ul>" : "");
+}
+
+// ---------------------------------------------------------------- messages du moteur
+function recevoir(m) {
+  switch (m.type) {
+    case "niveau": afficherNiveau(m); break;
+    case "pos": positionLecteur(m.jeton, m.retour, m.ferme); break;
+    case "entendu":
+      $("entendu").textContent = m.texte || "—";
+      if (m.final && etat.suivi) { etat.suivi.entendu.push(m.texte); etat.suivi.transcription.push(m.texte); }
+      break;
+    case "erreur": toast(m.message, true); break;
+  }
+}
+
+// ---------------------------------------------------------------- micro
+async function chargerMicros(labelOuvert) {
+  const micros = await moteur.listerMicros();
+  const sel = $("choix-micro");
+  sel.innerHTML = "";
+  for (const m of micros) sel.add(new Option(m.nom, m.id));
+  const memo = localStorage.getItem("micro");
+  const choisi = micros.find((m) => m.nom === memo)
+    || micros.find((m) => /focusrite|analogue/i.test(m.nom) && !/^(default|communications|par d)/i.test(m.id + m.nom))
+    || micros.find((m) => m.nom === labelOuvert) || micros[0];
+  if (choisi) sel.value = choisi.id;
+  $("choix-canal").value = localStorage.getItem("canal") ?? "0";
+  return choisi;
+}
+async function activerMicro() {
+  const canal = Number(localStorage.getItem("canal") ?? "0");
+  const label = await moteur.ouvrirMicro(undefined, canal);
+  const choisi = await chargerMicros(label);
+  if (choisi && choisi.nom !== label) await moteur.ouvrirMicro(choisi.id, canal);
+  $("activer-micro").hidden = true;
+}
+function choisirMicro() {
+  const sel = $("choix-micro");
+  if (!sel.value) return;
+  localStorage.setItem("micro", sel.selectedOptions[0].textContent);
+  localStorage.setItem("canal", $("choix-canal").value);
+  moteur.ouvrirMicro(sel.value, Number($("choix-canal").value)).catch((e) => toast(`Micro : ${e.message}`, true));
+}
+function afficherNiveau(m) {
+  for (let c = 0; c < 2; c++) {
+    const barre = $(`vu-${c}`);
+    if (c >= m.db.length) { barre.style.width = "0"; continue; }
+    barre.style.width = `${Math.min(100, Math.max(0, (m.db[c] + 60) / 60 * 100))}%`;
+    barre.classList.toggle("sature", m.crete[c] >= 0.98);
+  }
+}
+
+// ---------------------------------------------------------------- scripts
+async function chargerListe() {
+  const liste = await Projet.lister();
+  etat.scripts = new Map(liste.map((s) => [s.chemin, s]));
+  const sel = $("choix-script");
+  const avant = sel.value || localStorage.getItem("script");
+  sel.innerHTML = "";
+  for (const s of liste) sel.add(new Option(`${s.video} / ${s.nom}`, s.chemin));
+  if (avant && etat.scripts.has(avant)) sel.value = avant;
+  return liste;
+}
+
+async function chargerScript(chemin, garderPosition = false) {
+  const e = etat.scripts.get(chemin);
+  if (!e) return;
+  let lu;
+  try { lu = await Projet.lire(e); } catch (err) { toast(`Lecture impossible : ${err.message}`, true); return; }
+  const s = Analyse.analyser(lu.texte);
+  const phraseAvant = garderPosition && etat.jetons.length
+    ? etat.jetons[Math.min(etat.debut, etat.jetons.length - 1)].s : 0;
+  Object.assign(etat, {
+    entree: e, chemin, modifie: lu.modifie, titre: s.titre,
+    jetons: s.jetons, phrases: s.phrases, chapitres: s.chapitres, reperes: s.reperes,
+    phraseAffichee: -1,
+  });
+  localStorage.setItem("script", chemin);
+  $("titre-script").textContent = s.titre || chemin;
+  calculerPlan();
+  construireBande();
+  construireSommaire();
+  afficherPrises(await Projet.listerPrises(e));
+  const ph = etat.phrases[Math.min(phraseAvant, etat.phrases.length - 1)];
+  placer(ph ? ph.debut : 0);
+}
+
+function calculerPlan() {
+  const J = etat.jetons;
+  const lus = J.filter((j) => j.n.length);
+  const sylMoy = lus.reduce((a, j) => a + j.syl, 0) / Math.max(1, lus.length);
+  let t = 0;
+  for (const j of J) {
+    const mpm = etat.tempo * (j.f || 1);
+    j.debut = t;
+    j.duree = Math.max(0.12, j.syl * 60 / (mpm * sylMoy));
+    j.pause = j.p * Math.sqrt(160 / etat.tempo);
+    t += j.duree + j.pause;
+  }
+  etat.duree = t;
+  $("valeur-tempo").textContent = etat.tempo;
+  $("tempo").value = etat.tempo;
+  $("infos-script").textContent =
+    `${lus.length} mots · durée estimée ${formatDuree(t)} à ${etat.tempo} mots/min · ${etat.phrases.length} phrases`;
+}
+
+function construireBande() {
+  const piste = $("piste");
+  piste.innerHTML = "";
+  etat.spans = [];
+  const frag = document.createDocumentFragment();
+  for (const j of etat.jetons) {
+    const sp = document.createElement("span");
+    sp.className = "mot" + (j.e ? " appui" : "");
+    sp.textContent = j.t;
+    sp.style.left = `${j.debut * PPS}px`;
+    frag.appendChild(sp);
+    etat.spans.push(sp);
+    if (j.pause >= 0.35) {
+      const p = document.createElement("div");
+      p.className = "pause" + (j.pause >= 0.8 ? " longue" : "");
+      p.style.left = `${(j.debut + j.duree) * PPS + 8}px`;
+      p.style.width = `${Math.max(4, j.pause * PPS - 16)}px`;
+      frag.appendChild(p);
+    }
+  }
+  for (const c of etat.chapitres) {
+    const j = etat.jetons[c.debut];
+    if (!j) continue;
+    const d = document.createElement("div");
+    d.className = "marque-chapitre";
+    d.style.left = `${j.debut * PPS - 14}px`;
+    const span = document.createElement("span");
+    span.textContent = c.titre;
+    d.appendChild(span);
+    frag.appendChild(d);
+  }
+  for (const r of etat.reperes) {
+    const j = etat.jetons[Math.min(r.avant, etat.jetons.length - 1)];
+    if (!j) continue;
+    const d = document.createElement("div");
+    d.className = "marque-montage";
+    d.textContent = `${r.type} · ${r.valeur}`;
+    d.style.left = `${j.debut * PPS}px`;
+    frag.appendChild(d);
+  }
+  piste.appendChild(frag);
+  piste.style.width = `${etat.duree * PPS + 3000}px`;
+  // Principe de la bande rythmo : la largeur de chaque mot correspond à sa durée.
+  const largeurs = etat.spans.map((sp) => sp.offsetWidth || 1);
+  etat.spans.forEach((sp, i) => {
+    const echelle = Math.min(1.6, Math.max(0.5, (etat.jetons[i].duree * PPS - 12) / largeurs[i]));   // 12 px d'air entre deux mots
+    sp.style.transform = `scaleX(${echelle.toFixed(3)})`;
+  });
+}
+
+function construireSommaire() {
+  const somm = $("sommaire");
+  somm.innerHTML = "";
+  let chap = -1;
+  for (const ph of etat.phrases) {
+    if (ph.chapitre !== chap) {
+      chap = ph.chapitre;
+      const h = document.createElement("div");
+      h.className = "chap";
+      h.textContent = etat.chapitres[chap] ? etat.chapitres[chap].titre : "";
+      somm.appendChild(h);
+    }
+    const d = document.createElement("div");
+    d.className = "ph";
+    d.id = `ph-${ph.i}`;
+    d.textContent = ph.texte;
+    d.title = "Démarrer depuis cette phrase";
+    d.onclick = () => (etat.court ? reprise(ph.debut) : placer(ph.debut));
+    somm.appendChild(d);
+  }
+}
+
+function afficherPrises(prises) {
+  const ul = $("prises");
+  ul.innerHTML = "";
+  if (!prises || !prises.length) {
+    ul.innerHTML = "<li>Aucune prise pour cette vidéo</li>";
+    return;
+  }
+  for (const p of prises) {
+    const li = document.createElement("li");
+    const cov = p.couverture != null ? ` · ${p.couverture} % suivi` : "";
+    li.textContent = `${p.nom} · ${formatDuree(p.duree)}${cov}`;
+    ul.appendChild(li);
+  }
+}
+
+// ---------------------------------------------------------------- position
+function marquerDits(jusque) {
+  etat.spans.forEach((sp, i) => {
+    sp.classList.toggle("dit", i < jusque);
+    sp.classList.toggle("courant", i === jusque);
+  });
+}
+
+function placer(jeton) {
+  const J = etat.jetons;
+  if (!J.length) return;
+  etat.debut = Math.max(0, Math.min(jeton, J.length - 1));
+  etat.lecteur = etat.debut;
+  etat.horloge = J[etat.debut].debut - 0.4;
+  marquerDits(etat.debut);
+  majPhrase(true);
+}
+
+function positionLecteur(jeton, retour, ferme) {
+  if (!etat.court) return;
+  const J = etat.jetons;
+  const ancien = etat.lecteur;
+  const nouveau = Math.max(etat.debut, Math.min(jeton, J.length));
+  suivrePhrases(nouveau, retour, ferme);
+  if (nouveau === ancien && !retour) return;
+  etat.lecteur = nouveau;
+  if (nouveau > ancien) {
+    for (let i = ancien; i < nouveau; i++) etat.spans[i] && etat.spans[i].classList.add("dit");
+  } else {
+    for (let i = nouveau; i < ancien; i++) etat.spans[i] && etat.spans[i].classList.remove("dit");
+  }
+  if (etat.spans[ancien]) etat.spans[ancien].classList.remove("courant");
+  if (etat.spans[nouveau]) etat.spans[nouveau].classList.add("courant");
+  if (retour) {
+    etat.horloge = Math.min(etat.horloge, tempsLecteur());
+    etat.ecartLisse = 0;
+    toast("Reprise détectée : je repars de là");
+  }
+  etat.historique.push([performance.now() / 1000, nouveau]);
+  majPhrase();
+  if (nouveau >= J.length) setTimeout(() => { if (etat.court) arreter(); }, 1500);
+}
+
+// Découpe la prise en phrases dites : durée réelle, reprises, ce qui a été entendu.
+function suivrePhrases(nouveau, retour, ferme) {
+  const s = etat.suivi;
+  if (!s) return;
+  const J = etat.jetons;
+  const ph = nouveau < J.length ? J[nouveau].s : etat.phrases.length;
+  const maintenant = performance.now() / 1000;
+  if (retour) {
+    const cible = Math.min(ph, etat.phrases.length - 1);
+    s.reprises.set(cible, (s.reprises.get(cible) || 0) + 1);
+    s.phrase = cible; s.tEntree = maintenant; s.entendu = [];
+    return;
+  }
+  if (!ferme || ph <= s.phrase) return;
+  for (let k = s.phrase; k < ph; k++) terminerPhrase(k, k === s.phrase ? s.tEntree : maintenant, maintenant);
+  s.phrase = ph; s.tEntree = maintenant;
+}
+function terminerPhrase(k, t0, t1) {
+  const s = etat.suivi, ph = etat.phrases[k], J = etat.jetons;
+  if (!ph) return;
+  let prevue = 0;
+  for (let i = ph.debut; i <= ph.fin; i++) prevue += J[i].duree + (i < ph.fin ? J[i].pause : 0);
+  const info = { numero: k + 1, ecrit: ph.texte, entendu: s.entendu.join(" "),
+    dureeReelle: Math.max(0, t1 - t0), dureePrevue: prevue, reprises: s.reprises.get(k) || 0 };
+  s.entendu = [];
+  s.stats.push(info);
+  if ($("ia-direct").checked) Realisateur.phraseTerminee(info);
+}
+
+function reprise(jetonForce) {
+  const J = etat.jetons;
+  if (!J.length) return;
+  let cible = jetonForce;
+  if (cible == null) {
+    const idx = Math.min(etat.lecteur, J.length - 1);
+    let ph = etat.phrases[J[idx].s];
+    if (ph && idx - ph.debut < 2 && ph.i > 0) ph = etat.phrases[ph.i - 1];
+    cible = ph ? ph.debut : idx;
+  }
+  if (!etat.court) { placer(cible); return; }
+  moteur.reprise(cible);
+  etat.lecteur = cible;
+  etat.horloge = J[cible].debut - 1.5;
+  etat.ecartLisse = 0;
+  marquerDits(cible);
+  majPhrase(true);
+}
+
+function sauterPhrase(sens) {
+  const J = etat.jetons;
+  if (!J.length) return;
+  const ph = etat.phrases[J[Math.min(etat.debut, J.length - 1)].s];
+  const cible = etat.phrases[Math.max(0, Math.min(etat.phrases.length - 1, (ph ? ph.i : 0) + sens))];
+  if (cible) placer(cible.debut);
+}
+
+function majPhrase(forcer = false) {
+  const J = etat.jetons;
+  if (!J.length) return;
+  const idx = Math.min(etat.court ? etat.lecteur : etat.debut, J.length - 1);
+  const ph = etat.phrases[J[idx].s];
+  if (!ph) return;
+  if (forcer || etat.phraseAffichee !== ph.i) {
+    etat.phraseAffichee = ph.i;
+    const p = $("phrase-courante");
+    p.innerHTML = "";
+    etat.spansPhrase = [];
+    for (let i = ph.debut; i <= ph.fin; i++) {
+      const sp = document.createElement("span");
+      sp.textContent = J[i].t + " ";
+      if (J[i].e) sp.className = "appui";
+      p.appendChild(sp);
+      etat.spansPhrase.push([i, sp]);
+    }
+    const suivante = etat.phrases[ph.i + 1];
+    $("phrase-suivante").textContent = suivante ? suivante.texte : "Fin du script.";
+    const chap = etat.chapitres[ph.chapitre];
+    $("chapitre-courant").textContent = chap ? chap.titre : "—";
+    document.querySelectorAll(".sommaire .ph.active").forEach((e) => e.classList.remove("active"));
+    const lien = $(`ph-${ph.i}`);
+    if (lien) { lien.classList.add("active"); lien.scrollIntoView({ block: "nearest" }); }
+  }
+  for (const [i, sp] of etat.spansPhrase) {
+    sp.classList.toggle("dit", etat.court && i < etat.lecteur);
+    sp.classList.toggle("courant", etat.court && i === etat.lecteur);
+  }
+}
+
+// ---------------------------------------------------------------- prise
+async function demarrer() {
+  if (!etat.jetons.length) { toast("Aucun script chargé.", true); return; }
+  const demo = $("demo").checked;
+  if (!demo && !moteur.ctx) {
+    try { await activerMicro(); } catch (e) { toast(`Micro indisponible : ${e.message}. Coche « Mode démo » pour essayer sans micro.`, true); return; }
+  }
+  moteur.demo = demo ? new MoteurStudio.Demo() : null;
+  etat.court = true;
+  etat.lecteur = etat.debut;
+  etat.ecartLisse = 0;
+  etat.historique = [];
+  etat.debutReel = performance.now() / 1000;
+  etat.horloge = etat.jetons[etat.debut].debut - DECOMPTE;
+  etat.suivi = { phrase: etat.jetons[etat.debut].s, tEntree: etat.debutReel + DECOMPTE, reprises: new Map(),
+    stats: [], entendu: [], transcription: [] };
+  marquerDits(etat.debut);
+  majPhrase(true);
+  garderEcranAllume(true);
+  const b = $("demarrer");
+  b.classList.add("actif");
+  b.innerHTML = "■ Arrêter <kbd>Espace</kbd>";
+  try {
+    await moteur.demarrer({ script: { jetons: etat.jetons, phrases: etat.phrases }, chemin: etat.chemin,
+      debut: etat.debut, tempo: etat.tempo, enregistrer: $("enregistrer").checked && !demo });
+  } catch (e) {
+    toast(e.message, true);
+    moteur.arreter();
+    arreterLocal();
+  }
+}
+
+async function arreter() {
+  const res = moteur.arreter();
+  const suivi = etat.suivi;
+  etat.suivi = null;
+  arreterLocal();
+  if (!res) return;
+  let ou = null;
+  if (res.wav) {
+    try { ou = await Projet.enregistrerPrise(etat.entree, res.nom, res.wav, res.bilan); }
+    catch (e) { toast(`Impossible d'enregistrer la prise : ${e.message}`, true); }
+  }
+  etat.dernierePrise = { nom: res.nom, bilan: res.bilan, suivi, entree: etat.entree, titre: etat.titre };
+  colorerSommaire(res.bilan, suivi);
+  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi`);
+  else toast(`${$("demo").checked ? "Démo" : "Répétition"} terminée · ${res.bilan.couverture_pct} % du texte suivi`);
+  afficherPrises(await Projet.listerPrises(etat.entree));
+  if (IA.actif() && $("ia-debrief-auto").checked && suivi && suivi.stats.length >= 2) lancerDebrief();
+}
+
+function arreterLocal() {
+  etat.court = false;
+  garderEcranAllume(false);
+  const J = etat.jetons;
+  if (J.length) {
+    const ph = etat.phrases[J[Math.min(etat.lecteur, J.length - 1)].s];
+    placer(ph ? ph.debut : 0);
+  }
+  const b = $("demarrer");
+  b.classList.remove("actif");
+  b.innerHTML = "▶ Démarrer <kbd>Espace</kbd>";
+  $("decompte").textContent = "";
+  definirEtat("neutre", "Arrêté");
+}
+
+// Carte de la prise : chaque phrase du sommaire prend une couleur (vert ok, orange reprise, rouge sautée).
+function colorerSommaire(bilan, suivi) {
+  document.querySelectorAll(".sommaire .ph").forEach((e) => e.classList.remove("ok", "reprise", "saute"));
+  if (!suivi) return;
+  const reconnus = new Set(bilan.jetons.map((j) => j.i));
+  for (const st of suivi.stats) {
+    const ph = etat.phrases[st.numero - 1];
+    const e = ph && $(`ph-${ph.i}`);
+    if (!e) continue;
+    let lus = 0, ok = 0;
+    for (let i = ph.debut; i <= ph.fin; i++) if (etat.jetons[i].n.length) { lus++; if (reconnus.has(i)) ok++; }
+    const part = ok / Math.max(1, lus);
+    e.classList.add(st.reprises ? "reprise" : part < 0.5 ? "saute" : "ok");
+    e.title = `${st.dureeReelle.toFixed(1)} s (prévu ${st.dureePrevue.toFixed(1)} s) · ${st.reprises} reprise(s) · ${Math.round(100 * part)} % reconnu`;
+  }
+}
+
+// ---------------------------------------------------------------- réalisateur IA
+function montrerOnglet(nom) {
+  document.querySelectorAll(".onglets button").forEach((b) => b.classList.toggle("actif", b.dataset.onglet === nom));
+  document.querySelectorAll(".onglet").forEach((o) => o.classList.toggle("actif", o.id === `onglet-${nom}`));
+  if (nom === "ia") $("pastille-ia").textContent = "";
+}
+function majNomIA() {
+  $("nom-ia").textContent = IA.actif() ? IA.nom() : "Aucun LLM branché";
+}
+function contextePrise(d) {
+  const b = d.bilan, lignes = [
+    `Script : ${d.titre || b.script}`,
+    `Tempo cible : ${b.tempo_cible} mots/min · durée de la prise : ${formatDuree(b.duree)} · texte suivi : ${b.couverture_pct} %`,
+    "", "Phrases dites :", "",
+  ];
+  for (const st of d.suivi.stats) lignes.push(Realisateur.decrire(st), "");
+  lignes.push("Transcription brute de toute la prise :", d.suivi.transcription.join(" ") || "(rien)");
+  return lignes.join("\n");
+}
+async function lancerDebrief() {
+  const d = etat.dernierePrise;
+  if (!d || !d.suivi || !d.suivi.stats.length) { toast("Pas encore de prise à débriefer.", true); return; }
+  if (!IA.actif()) { ouvrirReglagesIA(); return; }
+  montrerOnglet("ia");
+  const zone = $("debrief-texte");
+  zone.textContent = "Le réalisateur réécoute la prise…";
+  try {
+    const texte = await Realisateur.debrief(contextePrise(d), (t) => { zone.innerHTML = markdownSimple(t); });
+    zone.innerHTML = markdownSimple(texte);
+    if (d.entree && d.entree.source === "dossier") {
+      const ou = await Projet.ecrireNote(d.entree, `${d.nom}-debrief.md`,
+        `# Débrief de ${d.nom}\n\n> ${IA.nom()} · ${new Date().toLocaleString("fr-FR")}\n\n${texte}\n`);
+      toast(`Débrief enregistré : ${ou}`);
+    }
+  } catch (e) { zone.textContent = `⚠ ${e.message}`; }
+}
+async function reecrire() {
+  if (!IA.actif()) { ouvrirReglagesIA(); return; }
+  const J = etat.jetons;
+  if (!J.length) return;
+  const ph = etat.phrases[J[Math.min(etat.court ? etat.lecteur : etat.debut, J.length - 1)].s];
+  if (!ph) return;
+  montrerOnglet("ia");
+  const zone = $("propositions");
+  zone.innerHTML = "";
+  const titre = document.createElement("p");
+  titre.className = "infos";
+  titre.textContent = `Phrase ${ph.i + 1} : « ${ph.texte} » — réécriture…`;
+  zone.appendChild(titre);
+  try {
+    const avant = etat.phrases[ph.i - 1], apres = etat.phrases[ph.i + 1];
+    const props = await Realisateur.reecrire(ph.texte, avant && avant.texte, apres && apres.texte);
+    titre.textContent = `Phrase ${ph.i + 1} : « ${ph.texte} » — clique une version pour la copier :`;
+    for (const p of props) {
+      const b = document.createElement("button");
+      b.className = "proposition";
+      b.textContent = p;
+      b.onclick = async () => {
+        try { await navigator.clipboard.writeText(p); toast("Copiée : colle-la dans le script, le prompteur se recharge tout seul."); }
+        catch (_) { toast("Copie impossible : sélectionne le texte à la main.", true); }
+      };
+      zone.appendChild(b);
+    }
+  } catch (e) { titre.textContent = `⚠ ${e.message}`; }
+}
+function lireReglagesIA() {
+  return { ...IA.reglages, fournisseur: $("ia-fournisseur").value, url: $("ia-url").value.trim(),
+    modele: $("ia-modele").value.trim(), cle: $("ia-cle").value.trim() };
+}
+function ouvrirReglagesIA() {
+  const r = IA.reglages, sel = $("ia-fournisseur");
+  if (!sel.options.length) for (const [k, p] of Object.entries(IA.PRESETS)) sel.add(new Option(p.nom, k));
+  sel.value = r.fournisseur in IA.PRESETS ? r.fournisseur : "aucun";
+  const p = IA.PRESETS[sel.value];
+  $("ia-url").value = r.url || p.url;
+  $("ia-modele").value = r.modele || p.modele;
+  $("ia-cle").value = r.cle || "";
+  $("ia-resultat").textContent = "";
+  $("dialogue-ia").showModal();
+}
+
+let verrouEcran = null;
+async function garderEcranAllume(oui) {
+  try {
+    if (oui && "wakeLock" in navigator) verrouEcran = await navigator.wakeLock.request("screen");
+    else if (!oui && verrouEcran) { await verrouEcran.release(); verrouEcran = null; }
+  } catch (_) { /* refusé par le navigateur : sans gravité */ }
+}
+// Mode cabine : seulement la bande et la phrase, en plein écran, pour enregistrer.
+function basculerCabine(forcer) {
+  const actif = document.body.classList.toggle("cabine", forcer);
+  if (actif && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  if (!actif && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  // La taille des mots change : on recalcule la bande pour que chaque mot garde la largeur de sa durée.
+  requestAnimationFrame(() => { if (!etat.jetons.length) return; construireBande(); marquerDits(etat.court ? etat.lecteur : etat.debut); });
+}
+
+// ---------------------------------------------------------------- tempo
+function definirEtat(classe, texte) {
+  const e = $("tempo-etat");
+  e.className = `tempo-etat ${classe}`;
+  e.textContent = texte;
+}
+
+function majTempo(dt) {
+  const J = etat.jetons;
+  const debutT = J[etat.debut] ? J[etat.debut].debut : 0;
+  const decompte = debutT - etat.horloge;
+  $("decompte").textContent = decompte > 0 ? Math.ceil(decompte) : "";
+  if (decompte > 0) { definirEtat("neutre", "Prépare-toi…"); $("curseur-jauge").style.left = "50%"; return; }
+
+  const ecart = tempsLecteur() - (etat.horloge - LATENCE);   // > 0 : tu es en avance
+  etat.ecartLisse += (ecart - etat.ecartLisse) * Math.min(1, dt * 2.5);
+  const e = etat.ecartLisse;
+  if (etat.attente) definirEtat("attention", "Le texte t'attend");
+  else if (Math.abs(e) <= TOLERANCE) definirEtat("ok", "Dans le tempo");
+  else if (e > 0) definirEtat(e > 2 ? "alerte" : "attention", `Trop vite (+${e.toFixed(1)} s)`);
+  else definirEtat(e < -2 ? "alerte" : "attention", `Trop lent (${e.toFixed(1)} s)`);
+  const pos = 50 + Math.max(-3, Math.min(3, e)) / 3 * 46;
+  const curseur = $("curseur-jauge");
+  curseur.style.left = `${pos}%`;
+  curseur.style.background = Math.abs(e) <= TOLERANCE ? "var(--ok)" : (Math.abs(e) > 2 ? "var(--alerte)" : "var(--attention)");
+
+  const maintenant = performance.now() / 1000;
+  etat.historique = etat.historique.filter(([t]) => maintenant - t <= FENETRE_DEBIT);
+  if (etat.historique.length >= 2) {
+    const [t0, j0] = etat.historique[0];
+    const [t1, j1] = etat.historique[etat.historique.length - 1];
+    if (t1 - t0 > 3 && j1 > j0) {
+      const mots = J.slice(j0, j1).filter((j) => j.n.length).length;
+      $("debit").textContent = `Ton débit : ${Math.round(mots / (t1 - t0) * 60)} mots/min (cible ${etat.tempo})`;
+    }
+  }
+}
+
+function changerTempo(nouveau) {
+  nouveau = Math.max(110, Math.min(210, nouveau));
+  if (nouveau === etat.tempo || !etat.jetons.length) return;
+  const J = etat.jetons;
+  const ancre = etat.court ? Math.min(etat.lecteur, J.length - 1) : etat.debut;
+  const decalage = etat.horloge - J[ancre].debut;
+  etat.tempo = nouveau;
+  localStorage.setItem("tempo", nouveau);
+  calculerPlan();
+  construireBande();
+  etat.horloge = J[ancre].debut + decalage;
+  marquerDits(etat.court ? etat.lecteur : etat.debut);
+}
+
+// ---------------------------------------------------------------- animation
+let derniereImage = performance.now();
+function image(maintenant) {
+  // Pas de plafond serré : si le navigateur ralentit l'affichage, la bande doit rester calée sur le temps réel.
+  const dt = Math.max(0, (maintenant - derniereImage) / 1000);
+  derniereImage = maintenant;
+  if (etat.court && etat.jetons.length) {
+    etat.horloge += dt;
+    etat.attente = false;
+    const debutT = etat.jetons[etat.debut].debut;
+    if (etat.attendre && etat.horloge > debutT) {
+      const limite = tempsLecteur() + ATTENTE_MAX;
+      if (etat.horloge > limite) { etat.horloge = limite; etat.attente = true; }
+    }
+    majTempo(dt);
+    $("chrono").textContent = formatDuree(maintenant / 1000 - etat.debutReel);
+  } else if (!etat.court) {
+    $("chrono").textContent = etat.jetons.length
+      ? `${formatDuree(etat.jetons[etat.debut].debut)} / ${formatDuree(etat.duree)}` : "0:00";
+  }
+  const barre = $("bande").clientWidth * POS_BARRE;
+  $("piste").style.transform = `translateX(${(barre - etat.horloge * PPS).toFixed(1)}px)`;
+  requestAnimationFrame(image);
+}
+
+// ---------------------------------------------------------------- événements
+let minuteurSouffleur = null;
+function brancher() {
+  $("dossier").onclick = async (e) => {
+    e.currentTarget.blur();
+    if (!Projet.dossierDisponible()) { toast("Ce navigateur ne sait pas ouvrir un dossier : utilise Chrome ou Edge, ou « Importer ».", true); return; }
+    try {
+      const nom = await Projet.choisir();
+      $("dossier").textContent = "📁 Dossier";
+      const liste = await chargerListe();
+      const premier = liste.find((s) => s.source === "dossier");
+      if (premier && !etat.scripts.get($("choix-script").value)?.source?.startsWith("dossier")) $("choix-script").value = premier.chemin;
+      await chargerScript($("choix-script").value);
+      toast(`Dossier « ${nom} » : ${liste.filter((s) => s.source === "dossier").length} script(s) trouvé(s)`);
+    } catch (err) { if (err.name !== "AbortError") toast(err.message, true); }
+  };
+  $("importer").onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const chemin = Projet.importer(f.name, await f.text());
+    await chargerListe();
+    $("choix-script").value = chemin;
+    await chargerScript(chemin);
+    e.target.value = "";
+  };
+  $("choix-script").onchange = (e) => chargerScript(e.target.value);
+  $("recharger").onclick = (e) => { e.currentTarget.blur(); chargerScript(etat.chemin, true); };
+  $("activer-micro").onclick = (e) => { e.currentTarget.blur(); activerMicro().catch((err) => toast(`Micro : ${err.message}`, true)); };
+  $("choix-micro").onchange = choisirMicro;
+  $("choix-canal").onchange = choisirMicro;
+  $("tempo").oninput = (e) => changerTempo(Number(e.target.value));
+  $("attendre").onchange = (e) => { etat.attendre = e.target.checked; };
+  $("montage").onchange = (e) => $("bande").classList.toggle("montrer-montage", e.target.checked);
+  $("demo").onchange = (e) => { localStorage.setItem("demo", e.target.checked ? "1" : ""); e.target.blur(); };
+  $("demarrer").onclick = (e) => { e.currentTarget.blur(); etat.court ? arreter() : demarrer(); };
+  $("reprise").onclick = (e) => { e.currentTarget.blur(); reprise(); };
+  $("reecrire").onclick = (e) => { e.currentTarget.blur(); reecrire(); };
+  $("debrief").onclick = (e) => { e.currentTarget.blur(); lancerDebrief(); };
+  $("reglages-ia").onclick = (e) => { e.currentTarget.blur(); ouvrirReglagesIA(); };
+  for (const id of ["ia-direct", "ia-debrief-auto"]) {
+    $(id).checked = localStorage.getItem(id) !== "0";
+    $(id).onchange = (e) => localStorage.setItem(id, e.target.checked ? "1" : "0");
+  }
+  document.querySelectorAll(".onglets button").forEach((b) => { b.onclick = () => { b.blur(); montrerOnglet(b.dataset.onglet); }; });
+  $("ia-fournisseur").onchange = (e) => {
+    const p = IA.PRESETS[e.target.value];
+    $("ia-url").value = p.url;
+    $("ia-modele").value = p.modele;
+  };
+  $("ia-tester").onclick = async () => {
+    const avant = IA.reglages;
+    IA.reglages = lireReglagesIA();
+    $("ia-resultat").textContent = "Test en cours…";
+    try {
+      const t = await IA.discuter({ genre: "test", systeme: "Réponds en français, en une phrase courte.",
+        message: "Dis bonjour à l'équipe de Debug du Verse." });
+      $("ia-resultat").textContent = `✓ ${t.trim()}`;
+    } catch (err) { $("ia-resultat").textContent = `✗ ${err.message}`; }
+    finally { IA.reglages = avant; }
+  };
+  $("dialogue-ia").onclose = () => {
+    if ($("dialogue-ia").returnValue === "ok") { IA.sauver(lireReglagesIA()); majNomIA(); toast(`Réalisateur : ${IA.nom()}`); }
+  };
+  // Les notes du réalisateur s'affichent aussi sous la bande, comme un souffleur.
+  window.addEventListener("note-ia", (e) => {
+    const s = $("souffleur");
+    s.textContent = `🎬 ${e.detail.texte}`;
+    clearTimeout(minuteurSouffleur);
+    minuteurSouffleur = setTimeout(() => { s.textContent = ""; }, 8000);
+    if (!$("onglet-ia").classList.contains("actif")) {
+      const p = $("pastille-ia");
+      p.textContent = String(Number(p.textContent || 0) + 1);
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    const cible = e.target;
+    if ($("dialogue-ia").open || cible.tagName === "SELECT" || cible.tagName === "TEXTAREA"
+      || (cible.tagName === "INPUT" && !["checkbox", "range"].includes(cible.type))) return;
+    if (e.code === "Space") { e.preventDefault(); etat.court ? arreter() : demarrer(); }
+    else if (e.key === "r" || e.key === "R") reprise();
+    else if (e.key === "e" || e.key === "E") reecrire();
+    else if (e.key === "f" || e.key === "F") basculerCabine();
+    else if (e.key === "ArrowRight" && !etat.court) sauterPhrase(1);
+    else if (e.key === "ArrowLeft" && !etat.court) sauterPhrase(-1);
+    else if (e.key === "+" || e.key === "=") changerTempo(etat.tempo + 5);
+    else if (e.key === "-") changerTempo(etat.tempo - 5);
+  });
+  // Un premier clic réveille l'audio si le navigateur l'a mis en pause.
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("cabine")) basculerCabine(false); });
+  document.addEventListener("pointerdown", () => { if (moteur.ctx && moteur.ctx.state === "suspended") moteur.ctx.resume(); });
+  // Recharge automatiquement le script quand Claude en écrit une nouvelle version.
+  setInterval(async () => {
+    if (etat.court || !etat.entree) return;
+    try {
+      const m = await Projet.modifie(etat.entree);
+      if (m > etat.modifie) {
+        await chargerScript(etat.chemin, true);
+        toast("Le script a été mis à jour, je l'ai rechargé.");
+      }
+    } catch (_) { /* fichier momentanément indisponible */ }
+  }, 3000);
+  window.addEventListener("focus", () => { if (!etat.court) chargerListe().catch(() => {}); });
+}
+
+async function init() {
+  brancher();
+  $("attendre").checked = etat.attendre;
+  $("demo").checked = localStorage.getItem("demo") === "1" || new URLSearchParams(location.search).has("demo");
+  majNomIA();
+  if (!MoteurStudio.Moteur.recoDisponible()) toast("Pas de reconnaissance vocale dans ce navigateur : ouvre le studio dans Chrome ou Edge.", true);
+  await Projet.restaurer();
+  if (Projet.enAttente) $("dossier").textContent = `📁 Rouvrir « ${Projet.enAttente.name} »`;
+  const liste = await chargerListe();
+  const sel = $("choix-script");
+  if (!sel.value && liste.length) sel.value = liste[0].chemin;
+  if (sel.value) await chargerScript(sel.value);
+  try {
+    const p = await navigator.permissions.query({ name: "microphone" });
+    if (p.state === "granted") await activerMicro();
+  } catch (_) { /* le bouton « Activer le micro » reste affiché */ }
+  requestAnimationFrame(image);
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+init();

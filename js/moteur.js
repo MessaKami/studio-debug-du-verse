@@ -1,0 +1,269 @@
+"use strict";
+// Moteur du studio, entièrement dans le navigateur :
+// micro (Web Audio) + enregistrement WAV + reconnaissance vocale (Web Speech) + alignement sur le script.
+// Il émet les mêmes messages que l'ancien serveur Python : niveau, pos, entendu, prise, erreur.
+
+(function () {
+  const { Aligneur } = window.Alignement;
+  const LATENCE_RECO = 0.5;   // retard moyen d'un résultat définitif (s)
+  const DUREE_MOT = 0.32;     // durée moyenne d'un mot pour l'horodatage approximatif (s)
+
+  function horodatage() {
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+  }
+
+  // WAV mono PCM 24 bits
+  function encoderWav(morceaux, frequence) {
+    const total = morceaux.reduce((a, m) => a + m.length, 0);
+    const buf = new ArrayBuffer(44 + total * 3), v = new DataView(buf);
+    const ecrire = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    ecrire(0, "RIFF"); v.setUint32(4, 36 + total * 3, true); ecrire(8, "WAVE"); ecrire(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, frequence, true); v.setUint32(28, frequence * 3, true); v.setUint16(32, 3, true);
+    v.setUint16(34, 24, true); ecrire(36, "data"); v.setUint32(40, total * 3, true);
+    let o = 44;
+    for (const m of morceaux) {
+      for (let i = 0; i < m.length; i++) {
+        const x = Math.max(-1, Math.min(1, m[i]));
+        const n = Math.round(x < 0 ? x * 8388608 : x * 8388607);
+        v.setUint8(o, n & 255); v.setUint8(o + 1, (n >> 8) & 255); v.setUint8(o + 2, (n >> 16) & 255);
+        o += 3;
+      }
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  // ------------------------------------------------------------------ une prise
+  class Session {
+    constructor(moteur, script, chemin, debut, tempo) {
+      this.m = moteur; this.script = script; this.chemin = chemin; this.debut = debut; this.tempo = tempo;
+      this.aligneur = new Aligneur(script.jetons, debut);
+      this.t0 = performance.now();
+      this.evenements = [{ t: 0, type: "debut", jeton: debut }];
+      this.occurrences = new Map();
+      this.finales = [];          // [t, texte] : ce que la reconnaissance a entendu, pour le réalisateur IA
+      this.dernierEmis = -1; this.finPrecedente = 0;
+      this.commence = new Date();
+    }
+    secondes() { return (performance.now() - this.t0) / 1000; }
+    emettrePosition(jeton, ferme, retour = false) {
+      if (jeton !== this.dernierEmis || retour || ferme) {   // une position définitive passe toujours (suivi des phrases)
+        this.dernierEmis = jeton;
+        this.m.emettre({ type: "pos", jeton, ferme, retour });
+      }
+    }
+    partiel(texte) {
+      if (!texte) return;
+      this.emettrePosition(this.aligneur.simuler(texte), false);
+      this.m.emettre({ type: "entendu", texte, final: false });
+    }
+    final(texte) {
+      const mots = texte.split(/\s+/).filter(Boolean);
+      if (!mots.length) return;
+      const fin = Math.max(this.finPrecedente, this.secondes() - LATENCE_RECO);
+      const debut = Math.max(this.finPrecedente, fin - mots.length * DUREE_MOT);
+      const pas = (fin - debut) / mots.length;
+      const resultats = mots.map((w, k) => ({ word: w, start: debut + k * pas, end: debut + (k + 1) * pas }));
+      this.finPrecedente = fin;
+      this.finales.push([Math.round(fin * 1000) / 1000, texte]);
+      const bilan = this.aligneur.valider(resultats);
+      for (const [jeton, d, f] of bilan.reconnus) {
+        if (!this.occurrences.has(jeton)) this.occurrences.set(jeton, []);
+        this.occurrences.get(jeton).push([Math.round(d * 1000) / 1000, Math.round(f * 1000) / 1000]);
+      }
+      if (bilan.retour) this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise_detectee", jeton: bilan.jeton });
+      this.m.emettre({ type: "entendu", texte, final: true });   // avant la position : la phrase terminée garde ses derniers mots
+      this.emettrePosition(bilan.jeton, true, bilan.retour);
+    }
+    reprise(jeton) {
+      this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise", jeton });
+      this.aligneur.placer(jeton);
+      this.dernierEmis = -1;
+      this.emettrePosition(this.aligneur.jetonSuivant(), true, true);
+    }
+    terminer(nomWav, frequence, duree) {
+      const J = this.script.jetons;
+      const lus = J.slice(this.debut).filter((j) => j.n.length);
+      const reconnus = lus.filter((j) => this.occurrences.has(j.i)).length;
+      return {
+        script: this.chemin, wav: nomWav, frequence, duree: Math.round(duree * 100) / 100,
+        tempo_cible: this.tempo, debut_jeton: this.debut, fin_jeton: this.aligneur.jetonSuivant(),
+        couverture_pct: Math.round(100 * reconnus / Math.max(1, lus.length)),
+        commence: this.commence.toISOString().slice(0, 19),
+        moteur: "studio-navigateur (Web Speech)",
+        horodatage: "approximatif : lancer prompteur/recaler_prise.py avant exporter_montage.py",
+        evenements: this.evenements,
+        entendu: this.finales,
+        jetons: J.filter((j) => this.occurrences.has(j.i))
+          .map((j) => ({ i: j.i, t: j.t, s: j.s, occurrences: this.occurrences.get(j.i) })),
+      };
+    }
+  }
+
+  // ------------------------------------------------------------------ le moteur
+  class Moteur {
+    constructor(emettre) {
+      this.emettre = emettre;
+      this.session = null; this.reco = null; this.recoActive = false;
+      this.ctx = null; this.flux = null; this.canal = 0;
+      this.morceaux = null; this.enregistre = false; this.dernierNiveau = 0;
+      this.demo = null;
+    }
+
+    static recoDisponible() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+
+    async listerMicros() {
+      if (!navigator.mediaDevices) return [];
+      const app = await navigator.mediaDevices.enumerateDevices();
+      return app.filter((d) => d.kind === "audioinput")
+        .map((d, i) => ({ id: d.deviceId, nom: d.label || `Micro ${i + 1}` }));
+    }
+
+    async ouvrirMicro(deviceId, canal) {
+      this.fermerMicro();
+      this.canal = canal;
+      this.flux = await navigator.mediaDevices.getUserMedia({ audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined, channelCount: { ideal: 2 },
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      this.ctx = new AudioContext();
+      const source = this.ctx.createMediaStreamSource(this.flux);
+      const proc = this.ctx.createScriptProcessor(4096, 2, 1);
+      proc.onaudioprocess = (e) => this.audio(e.inputBuffer);
+      source.connect(proc); proc.connect(this.ctx.destination);
+      this.noeud = proc;
+      return this.flux.getAudioTracks()[0].label;
+    }
+    fermerMicro() {
+      if (this.noeud) this.noeud.disconnect();
+      if (this.flux) this.flux.getTracks().forEach((t) => t.stop());
+      if (this.ctx) this.ctx.close();
+      this.noeud = this.flux = this.ctx = null;
+    }
+
+    audio(buffer) {
+      const nc = buffer.numberOfChannels, n = buffer.length;
+      const canaux = [];
+      for (let c = 0; c < Math.min(nc, 2); c++) canaux.push(buffer.getChannelData(c));
+      const maintenant = performance.now();
+      if (maintenant - this.dernierNiveau > 100) {
+        this.dernierNiveau = maintenant;
+        const db = [], crete = [];
+        for (const d of canaux) {
+          let s = 0, p = 0;
+          for (let i = 0; i < n; i++) { s += d[i] * d[i]; p = Math.max(p, Math.abs(d[i])); }
+          db.push(20 * Math.log10(Math.sqrt(s / n) + 1e-9)); crete.push(p);
+        }
+        this.emettre({ type: "niveau", db, crete });
+      }
+      if (this.enregistre && this.morceaux) {
+        let mono;
+        if (this.canal === -1 && canaux.length > 1) {
+          mono = new Float32Array(n);
+          for (let i = 0; i < n; i++) mono[i] = (canaux[0][i] + canaux[1][i]) / 2;
+        } else mono = new Float32Array(canaux[Math.min(Math.max(0, this.canal), canaux.length - 1)]);
+        this.morceaux.push(mono);
+      }
+    }
+
+    // Reconnaissance vocale du navigateur (Chrome / Edge), relancée automatiquement si elle s'arrête.
+    async demarrerReco() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const r = new SR();
+      r.lang = "fr-FR"; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+      try {   // Chrome récent : reconnaissance sur l'appareil, hors ligne, si le pack français est installé
+        if (SR.available && (await SR.available({ langs: ["fr-FR"], processLocally: true })) === "available") r.processLocally = true;
+      } catch (_) { /* ancienne version : reconnaissance en ligne */ }
+      r.onresult = (e) => {
+        if (!this.session) return;
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const texte = e.results[i][0].transcript.trim();
+          if (e.results[i].isFinal) this.session.final(texte);
+          else interim += " " + texte;
+        }
+        if (interim.trim()) this.session.partiel(interim.trim());
+      };
+      r.onerror = (e) => {
+        if (e.error === "no-speech" || e.error === "aborted") return;
+        this.emettre({ type: "erreur", message: `Reconnaissance vocale : ${e.error}` + (e.error === "network" ? " (connexion Internet nécessaire)" : "") });
+      };
+      r.onend = () => { if (this.recoActive) try { this.lancerReco(r); } catch (_) {} };
+      this.reco = r; this.recoActive = true;
+      this.lancerReco(r);
+    }
+    lancerReco(r) {
+      const piste = this.flux && this.flux.getAudioTracks()[0];
+      try { if (piste) { r.start(piste); return; } } catch (_) { /* start(piste) non pris en charge */ }
+      r.start();
+    }
+    arreterReco() {
+      this.recoActive = false;
+      if (this.reco) try { this.reco.stop(); } catch (_) {}
+      this.reco = null;
+    }
+
+    async demarrer({ script, chemin, debut, tempo, enregistrer }) {
+      this.session = new Session(this, script, chemin, debut, tempo);
+      if (this.demo) { this.demo.lancer(this.session, script, debut, tempo); return; }
+      if (!this.ctx) throw new Error("Aucun micro ouvert : choisis un micro en haut de la page.");
+      if (this.ctx.state === "suspended") await this.ctx.resume();
+      this.enregistre = enregistrer; this.morceaux = enregistrer ? [] : null; this.debutAudio = performance.now();
+      if (!Moteur.recoDisponible()) this.emettre({ type: "erreur", message: "Ce navigateur n'a pas de reconnaissance vocale : utilise Chrome ou Edge." });
+      else await this.demarrerReco();
+    }
+
+    reprise(jeton) { if (this.session) this.session.reprise(jeton); }
+
+    // Termine la prise. Renvoie { bilan, wav (Blob|null), nom }
+    arreter() {
+      const s = this.session;
+      if (!s) return null;
+      if (this.demo) this.demo.arreter();
+      this.arreterReco();
+      this.session = null;
+      const nom = `prise-${horodatage()}`;
+      const frequence = this.ctx ? this.ctx.sampleRate : 48000;
+      let wav = null, duree = s.secondes();
+      if (this.morceaux && this.morceaux.length) {
+        duree = this.morceaux.reduce((a, m) => a + m.length, 0) / frequence;
+        wav = encoderWav(this.morceaux, frequence);
+      }
+      this.morceaux = null; this.enregistre = false;
+      const bilan = s.terminer(wav ? `${nom}.wav` : null, frequence, duree);
+      return { bilan, wav, nom };
+    }
+  }
+
+  // ------------------------------------------------------------------ lecteur fantôme (mode démo)
+  // Lit le script tout seul, avec un débit irrégulier et une reprise : sert à tester sans micro.
+  class Demo {
+    lancer(session, script, debut, tempo) {
+      this.actif = true;
+      const J = script.jetons;
+      let i = debut, t = performance.now() + 3000, tampon = [], repris = false;
+      const pas = () => {
+        if (!this.actif) return;
+        const maintenant = performance.now();
+        if (maintenant < t) { this.minuteur = setTimeout(pas, 50); return; }
+        if (i >= J.length) { if (tampon.length) session.final(tampon.join(" ")); return; }
+        const j = J[i];
+        const duree = Math.max(0.12, j.syl * 60 / (tempo * 1.08 * 1.6)) + j.p * 0.9;
+        t = maintenant + duree * 1000 * (0.85 + Math.random() * 0.3);
+        if (j.n.length) { tampon.push(j.n.join(" ")); session.partiel(tampon.join(" ")); }
+        const ph = script.phrases[j.s];
+        if (!repris && ph && j.i === ph.fin && j.s === 3) {   // simule une erreur : on relit la phrase
+          repris = true; session.final(tampon.join(" ")); tampon = []; i = ph.debut; t += 700; this.minuteur = setTimeout(pas, 50); return;
+        }
+        if (j.p >= 0.5 || tampon.length >= 8) { session.final(tampon.join(" ")); tampon = []; }
+        i++;
+        this.minuteur = setTimeout(pas, 50);
+      };
+      this.minuteur = setTimeout(pas, 50);
+      this.niveau = setInterval(() => session.m.emettre({ type: "niveau", db: [-18 - Math.random() * 12], crete: [0.3] }), 100);
+    }
+    arreter() { this.actif = false; clearTimeout(this.minuteur); clearInterval(this.niveau); }
+  }
+
+  window.MoteurStudio = { Moteur, Demo, encoderWav };
+})();

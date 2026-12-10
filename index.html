@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio — Debug du Verse</title>
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="barre-outils">
+  <div class="groupe">
+    <button id="dossier" title="Choisir E:\StarCitizen (ou son dossier videos, ou un dossier de vidéo)">📁 Dossier</button>
+    <label class="bouton-fichier" title="Ouvrir un script .md sans choisir de dossier">⤒ Importer<input id="importer" type="file" accept=".md,.txt" hidden></label>
+    <label>Script <select id="choix-script"></select></label>
+    <button id="recharger" title="Recharger le script">↻</button>
+  </div>
+  <div class="groupe">
+    <button id="activer-micro" title="Autoriser le micro">🎙 Activer le micro</button>
+    <label>Micro <select id="choix-micro"></select></label>
+    <label>Entrée
+      <select id="choix-canal">
+        <option value="0">1</option>
+        <option value="1">2</option>
+        <option value="-1">1+2</option>
+      </select>
+    </label>
+    <div class="vumetre" title="Niveau du micro"><div id="vu-0"></div><div id="vu-1"></div></div>
+  </div>
+  <div class="groupe">
+    <label>Tempo <output id="valeur-tempo">160</output> mots/min
+      <input id="tempo" type="range" min="110" max="210" step="5" value="160">
+    </label>
+  </div>
+  <div class="groupe options">
+    <label><input id="attendre" type="checkbox" checked> Le texte m'attend</label>
+    <label><input id="enregistrer" type="checkbox" checked> Enregistrer la prise</label>
+    <label><input id="montage" type="checkbox"> Repères de montage</label>
+    <label title="Un lecteur fantôme lit le script tout seul : pour essayer sans micro"><input id="demo" type="checkbox"> Mode démo</label>
+  </div>
+</header>
+
+<main>
+  <section class="scene">
+    <div class="entete-scene">
+      <div id="chapitre-courant" class="chapitre-courant">—</div>
+      <div id="chrono" class="chrono">0:00</div>
+    </div>
+    <div class="bande" id="bande">
+      <div class="piste" id="piste"></div>
+      <div class="barre-synchro"></div>
+      <div class="decompte" id="decompte"></div>
+    </div>
+    <div class="indicateurs">
+      <div id="tempo-etat" class="tempo-etat neutre">Prêt</div>
+      <div class="jauge"><div class="zone-ok"></div><div id="curseur-jauge" class="curseur-jauge"></div>
+        <span class="g">trop lent</span><span class="d">trop vite</span></div>
+      <div id="debit" class="debit">Ton débit : —</div>
+    </div>
+    <div class="lecture">
+      <p id="phrase-courante" class="phrase-courante"></p>
+      <p id="phrase-suivante" class="phrase-suivante"></p>
+    </div>
+    <div class="commandes">
+      <button id="demarrer" class="principal">▶ Démarrer <kbd>Espace</kbd></button>
+      <button id="reprise">↺ Reprendre la phrase <kbd>R</kbd></button>
+      <button id="reecrire" title="Le réalisateur IA propose 3 façons plus naturelles de dire cette phrase">✎ Réécrire <kbd>E</kbd></button>
+      <span class="aide"><kbd>←</kbd><kbd>→</kbd> phrase précédente / suivante · <kbd>+</kbd><kbd>−</kbd> tempo · <kbd>F</kbd> mode cabine</span>
+    </div>
+    <div class="entendu">J'entends : <span id="entendu">—</span></div>
+    <div id="souffleur" class="souffleur"></div>
+  </section>
+
+  <aside class="plan">
+    <nav class="onglets">
+      <button data-onglet="script" class="actif">Script</button>
+      <button data-onglet="ia">Réalisateur IA <span id="pastille-ia" class="pastille"></span></button>
+    </nav>
+    <div id="onglet-script" class="onglet actif">
+      <h2 id="titre-script">Aucun script</h2>
+      <p id="infos-script" class="infos"></p>
+      <div id="sommaire" class="sommaire"></div>
+      <h3>Prises</h3>
+      <ul id="prises" class="prises"></ul>
+    </div>
+    <div id="onglet-ia" class="onglet">
+      <div class="ia-entete"><span id="nom-ia" class="infos">—</span><button id="reglages-ia" title="Choisir le LLM">⚙ LLM</button></div>
+      <label class="case"><input id="ia-direct" type="checkbox" checked> Notes en direct pendant la prise</label>
+      <label class="case"><input id="ia-debrief-auto" type="checkbox" checked> Débrief automatique après la prise</label>
+      <div class="ia-actions"><button id="debrief">Débrief de la dernière prise</button></div>
+      <div id="propositions" class="propositions"></div>
+      <div id="debrief-texte" class="debrief-texte"></div>
+      <div id="notes-ia" class="notes-ia"></div>
+    </div>
+  </aside>
+</main>
+
+<dialog id="dialogue-ia">
+  <form method="dialog">
+    <h2>Réalisateur IA : quel LLM ?</h2>
+    <label>Fournisseur <select id="ia-fournisseur"></select></label>
+    <label>Adresse de l'API <input id="ia-url" type="text" spellcheck="false"></label>
+    <label>Modèle <input id="ia-modele" type="text" spellcheck="false" placeholder="ex. claude-opus-5-5"></label>
+    <label>Clé d'API <input id="ia-cle" type="password" autocomplete="off" spellcheck="false"></label>
+    <p class="infos">La clé reste dans ce navigateur (localStorage) et ne part que vers l'adresse ci-dessus.
+      Mets une limite de dépense sur cette clé. Pour Ollama ou LM Studio, pas besoin de clé.</p>
+    <div class="ia-actions">
+      <button value="annuler" formnovalidate>Annuler</button>
+      <button id="ia-tester" type="button">Tester</button>
+      <button value="ok" class="principal">Enregistrer</button>
+    </div>
+    <p id="ia-resultat" class="infos"></p>
+  </form>
+</dialog>
+
+<div id="toast" class="toast"></div>
+<script src="js/analyse.js"></script>
+<script src="js/alignement.js"></script>
+<script src="js/moteur.js"></script>
+<script src="js/projet.js"></script>
+<script src="js/ia.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

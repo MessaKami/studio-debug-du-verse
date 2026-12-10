@@ -1,0 +1,135 @@
+# Studio Debug du Verse
+
+Ton prompteur bande rythmo, avec le suivi de ta voix et un **réalisateur IA** qui écoute la prise.
+N'importe quel LLM peut tenir ce rôle, Claude compris.
+Tout tourne dans le navigateur : rien à installer, pas de serveur à faire tourner à part une page web.
+
+## L'ouvrir
+
+- **Sur ce PC** : double-clique sur `lancer-studio.bat`. Le navigateur ouvre `http://localhost:8777`.
+  Python sert seulement à distribuer les fichiers.
+- **Sur un autre PC** : copie le dossier `studio` (clé USB, Drive…). Ouvre-le avec `lancer-studio.bat` si
+  Python est installé, sinon avec n'importe quel petit serveur web (`npx serve`).
+  Un double-clic sur `index.html` ne suffit pas : le navigateur ne donne le micro et les dossiers qu'à une adresse
+  `http://localhost` ou `https://`.
+- **En faire une appli** : si Chrome ou Edge affiche l'icône « Installer » dans la barre d'adresse, clique dessus.
+  Le studio s'ouvre alors dans sa propre fenêtre, comme un logiciel.
+- **De partout, sans rien copier** : https://messakami.github.io/studio-debug-du-verse/ dans Chrome ou Edge.
+  Le dépôt https://github.com/MessaKami/studio-debug-du-verse est public, mais il ne contient que le studio :
+  ni tes scripts, ni tes prises, ni ta clé d'IA. Quand Claude modifie le studio, il pousse les changements
+  et la version en ligne suit en une minute environ.
+
+Utilise **Chrome ou Edge**. Firefox et Safari n'ont ni la reconnaissance vocale continue ni l'accès aux dossiers.
+
+## Premier lancement (2 minutes)
+
+1. **📁 Dossier** : choisis `E:\StarCitizen` (ou `E:\StarCitizen\videos`). Le studio liste tous les
+   `script*.md` de tes vidéos. Il retient le dossier : à la session suivante, un clic suffit pour le rouvrir.
+2. **🎙 Activer le micro** : accepte. Choisis ta Focusrite et l'entrée (1, 2 ou 1+2).
+3. Choisis `2026-12-alpha-5-0-ptu / script-v2.md`, règle le tempo, puis appuie sur **Espace**.
+
+Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul pour te montrer chaque fonction.
+
+## Pendant la prise
+
+| Touche | Action |
+|---|---|
+| `Espace` | Démarrer / arrêter |
+| `R` | Reprendre la phrase (le suivi repart de son début) |
+| `E` | Réécrire la phrase en cours avec l'IA |
+| `F` | Mode cabine : plein écran, seulement la bande et les phrases |
+| `←` `→` | Phrase précédente / suivante (à l'arrêt) |
+| `+` `−` | Tempo |
+
+- Si tu ralentis, le texte t'attend. L'indicateur et la jauge te disent si tu vas trop vite ou trop lentement.
+- La prise est enregistrée en WAV 24 bits dans `<vidéo>\prises\`, avec son JSON (même format que le prompteur Python).
+- Quand Claude réécrit le script, le studio le recharge tout seul.
+- **Carte de la prise** : à la fin, le sommaire se colore. Vert : phrase propre. Orange : reprise.
+  Rouge : phrase sautée ou mal entendue. Survole une phrase pour voir sa durée réelle et sa durée prévue.
+- L'écran ne se met pas en veille pendant une prise.
+
+## Le réalisateur IA
+
+Ouvre l'onglet **Réalisateur IA**, puis clique sur **⚙ LLM**.
+
+| Fournisseur | Ce qu'il faut |
+|---|---|
+| Claude (Anthropic) | Une clé d'API Anthropic. Le modèle est prérempli : `claude-opus-5-5`. |
+| OpenAI, OpenRouter, Mistral, Gemini | L'adresse est préremplie. Ajoute le nom du modèle et ta clé. |
+| Ollama ou LM Studio (sur ton PC) | Gratuit, sans clé. Mets le nom du modèle chargé. En cas d'erreur CORS : pour Ollama, définis `OLLAMA_ORIGINS=*` ; pour LM Studio, active CORS dans son serveur local. |
+| Autre API compatible OpenAI | L'adresse de l'API, le modèle, la clé. |
+| Démo | Rien : des réponses factices, pour essayer. |
+
+Le bouton **Tester** envoie une phrase pour vérifier que tout est branché.
+
+Ce que fait le réalisateur :
+
+- **Notes en direct.** Pour chaque phrase terminée, il reçoit le texte écrit, ce que la reconnaissance
+  a entendu, la durée réelle et le nombre de reprises. Il ne parle que s'il a quelque chose d'utile à dire.
+  Ses notes s'affichent en violet sous la bande, comme un souffleur, et dans l'onglet.
+- **Débrief après la prise** : bilan, phrases à refaire, reformulations pour les phrases où tu as accroché, et
+  ce que tes écarts au texte disent de ton style. Le débrief est enregistré dans
+  `<vidéo>\prises\<prise>-debrief.md`. Claude Code peut s'en servir pour réécrire le script et compléter la bible de style.
+- **Réécrire** (`E`) : 3 façons plus naturelles de dire la phrase en cours. Clique sur une version pour la copier.
+
+Chaque note en direct est un petit appel au LLM, donc une prise de 11 minutes en fait quelques dizaines, plus le débrief.
+Décoche « Notes en direct » pour ne garder que le débrief.
+
+## Confidentialité
+
+- **Ta voix** : pour la transcrire, la reconnaissance vocale de Chrome envoie le son aux serveurs de Google
+  (Edge : à ceux de Microsoft). Si ton navigateur propose la reconnaissance sur l'appareil, le studio l'utilise
+  et rien ne sort. Le WAV, lui, reste sur ton disque.
+- **Le LLM** ne reçoit que du texte : le script et la transcription, jamais l'audio.
+- **La clé d'API** est stockée dans ce navigateur (localStorage) et n'est envoyée qu'à l'adresse de l'API.
+  Mets une limite de dépense sur la clé.
+- **Version en ligne** : tous les sites GitHub Pages de ton compte (`messakami.github.io/...`) partagent le même
+  stockage dans le navigateur. Un autre site que tu publierais sous ce compte pourrait donc lire la clé :
+  n'y publie que du code de confiance.
+
+## Du studio au montage
+
+Le navigateur ne donne les temps des mots qu'à peu près. Avant le montage, il faut donc recaler la prise :
+
+```
+cd E:\StarCitizen\prompteur
+.venv\Scripts\python.exe recaler_prise.py ..\videos\2026-12-alpha-5-0-ptu\prises\prise-AAAAMMJJ-HHMMSS.json
+.venv\Scripts\python.exe exporter_montage.py ..\videos\2026-12-alpha-5-0-ptu\prises\prise-AAAAMMJJ-HHMMSS.json
+```
+
+- `recaler_prise.py` réécoute le WAV avec Vosk, hors ligne, et récupère le temps exact de chaque mot.
+- `exporter_montage.py` produit la voix nettoyée (la dernière lecture de chaque phrase), une timeline FCPXML,
+  des marqueurs EDL pour Resolve gratuit, des sous-titres SRT et un rapport. Détails dans `prompteur\EXPORT-MONTAGE.md`.
+
+Tu peux aussi demander à Claude Code : « monte la dernière prise ».
+
+## Studio ou prompteur Python ?
+
+Les deux lisent les mêmes scripts et écrivent des prises au même format.
+
+| | Studio (navigateur) | Prompteur Python (`prompteur\lancer.bat`) |
+|---|---|---|
+| Installation | aucune (Chrome ou Edge) | Python et Vosk, déjà en place sur ce PC |
+| Reconnaissance vocale | celle du navigateur, souvent en ligne | Vosk, hors ligne |
+| Temps des mots | approximatifs : recaler avant le montage | exacts |
+| Réalisateur IA | oui | non |
+| Utilisable ailleurs | oui | sur ce PC |
+
+## Limites connues
+
+- La reconnaissance du navigateur s'arrête parfois d'elle-même. Le studio la relance, et le suivi rattrape les quelques mots perdus.
+- Selon la version de Chrome, la reconnaissance peut écouter le micro par défaut de Windows et non celui que tu as choisi.
+  L'enregistrement, lui, utilise bien le micro choisi. Le plus simple : mets la Focusrite par défaut dans Windows.
+- Les tests ont été faits en mode démo (lecteur fantôme et IA factice). Le vrai micro et un vrai LLM restent à essayer.
+
+## Pour le dev
+
+Pas de build, pas de dépendance :
+
+- `index.html` et `app.js` : l'interface.
+- `js/analyse.js` : script → mots. Même résultat que `analyse_script.py`, vérifié sur trois scripts.
+- `js/alignement.js` : le suivi de la lecture.
+- `js/moteur.js` : micro, WAV, reconnaissance vocale, lecteur fantôme.
+- `js/projet.js` : dossiers et prises.
+- `js/ia.js` : fournisseurs LLM et réalisateur.
+- `sw.js` : fonctionnement hors ligne.

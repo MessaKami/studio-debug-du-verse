@@ -1,0 +1,12 @@
+{
+  "name": "Studio Debug du Verse",
+  "short_name": "Studio DdV",
+  "description": "Prompteur bande rythmo avec suivi de la voix et réalisateur IA",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "icons": [{ "src": "icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

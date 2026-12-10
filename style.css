@@ -1,0 +1,171 @@
+:root {
+  --fond: #0d1117;
+  --panneau: #161b22;
+  --bord: #30363d;
+  --texte: #e6edf3;
+  --doux: #8b949e;
+  --accent: #58a6ff;
+  --ok: #3fb950;
+  --attention: #d29922;
+  --alerte: #f85149;
+  --bande: #f2efe6;
+  --encre: #1a1a1a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--fond); color: var(--texte);
+  font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+button, select, input { font: inherit; }
+button { background: #21262d; color: var(--texte); border: 1px solid var(--bord); border-radius: 6px;
+  padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.principal { background: #238636; border-color: #2ea043; font-weight: 600; }
+button.principal.actif { background: #da3633; border-color: #f85149; }
+select { background: #0d1117; color: var(--texte); border: 1px solid var(--bord); border-radius: 6px;
+  padding: 4px 6px; max-width: 280px; }
+kbd { font: 12px "Cascadia Mono", Consolas, monospace; background: #30363d; border-radius: 4px;
+  padding: 1px 5px; margin-left: 4px; color: var(--doux); }
+
+.barre-outils { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; padding: 10px 16px;
+  background: var(--panneau); border-bottom: 1px solid var(--bord); }
+.groupe { display: flex; gap: 8px; align-items: center; }
+.groupe label { display: flex; gap: 6px; align-items: center; color: var(--doux); }
+.options label { color: var(--texte); }
+.vumetre { width: 90px; display: flex; flex-direction: column; gap: 3px; }
+.vumetre div { height: 6px; width: 0; background: var(--ok); border-radius: 3px; transition: width 80ms linear; }
+.vumetre div.sature { background: var(--alerte); }
+
+main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px); }
+.scene { display: flex; flex-direction: column; gap: 14px; padding: 16px 22px; overflow: hidden; }
+.entete-scene { display: flex; justify-content: space-between; align-items: baseline; }
+.chapitre-courant { font-size: 18px; font-weight: 600; color: var(--accent); }
+.chrono { font: 22px "Cascadia Mono", Consolas, monospace; color: var(--doux); }
+
+/* --- bande rythmo ------------------------------------------------------ */
+.bande { position: relative; height: 170px; background: var(--bande); border-radius: 8px; overflow: hidden;
+  box-shadow: inset 0 0 0 2px #d6d0c0; }
+.piste { position: absolute; top: 0; left: 0; height: 100%; will-change: transform; }
+.mot { position: absolute; top: 62px; white-space: nowrap; transform-origin: left center;
+  font: 600 46px/1 "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", sans-serif; color: var(--encre); }
+.mot.appui { color: #b3261e; text-decoration: underline 3px; text-underline-offset: 6px; }
+.mot.dit { color: #9a9a9a; }
+.mot.courant { background: rgba(88, 166, 255, .28); border-radius: 4px; }
+.pause { position: absolute; top: 88px; height: 0; border-top: 3px dotted #b8b1a0; }
+.pause.longue { border-top-style: dashed; border-top-color: #a39b86; }
+.marque-chapitre { position: absolute; top: 0; bottom: 0; border-left: 3px solid #1f6feb; }
+.marque-chapitre span { position: absolute; top: 6px; left: 6px; white-space: nowrap; font: 600 14px "Segoe UI";
+  color: #1f6feb; }
+.marque-montage { position: absolute; top: 132px; white-space: nowrap; font: 12px "Segoe UI"; color: #6b5f45;
+  background: #e5dfcf; border-radius: 3px; padding: 1px 5px; display: none; }
+.montrer-montage .marque-montage { display: block; }
+.barre-synchro { position: absolute; top: 0; bottom: 0; left: 28%; width: 3px; background: #e5534b;
+  box-shadow: 0 0 8px rgba(229, 83, 75, .7); }
+.decompte { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font: 700 96px "Bahnschrift", sans-serif; color: rgba(229, 83, 75, .85); pointer-events: none; }
+
+/* --- indicateurs ---------------------------------------------------------- */
+.indicateurs { display: grid; grid-template-columns: 240px 1fr 220px; gap: 16px; align-items: center; }
+.tempo-etat { font-size: 20px; font-weight: 700; padding: 8px 12px; border-radius: 8px; text-align: center; }
+.tempo-etat.neutre { background: #21262d; color: var(--doux); }
+.tempo-etat.ok { background: rgba(63, 185, 80, .18); color: var(--ok); }
+.tempo-etat.attention { background: rgba(210, 153, 34, .18); color: var(--attention); }
+.tempo-etat.alerte { background: rgba(248, 81, 73, .18); color: var(--alerte); }
+.jauge { position: relative; height: 26px; background: #21262d; border-radius: 13px; }
+.zone-ok { position: absolute; left: 42%; width: 16%; top: 0; bottom: 0; background: rgba(63, 185, 80, .25); }
+.curseur-jauge { position: absolute; top: 3px; width: 20px; height: 20px; margin-left: -10px; left: 50%;
+  border-radius: 50%; background: var(--doux); transition: left 120ms linear; }
+.jauge .g, .jauge .d { position: absolute; top: 4px; font-size: 12px; color: var(--doux); }
+.jauge .g { left: 12px; } .jauge .d { right: 12px; }
+.debit { color: var(--doux); text-align: right; }
+
+.lecture { background: var(--panneau); border: 1px solid var(--bord); border-radius: 8px; padding: 14px 18px;
+  min-height: 150px; }
+.phrase-courante { font-size: 28px; line-height: 1.35; margin: 0 0 10px; }
+.phrase-courante .dit { color: var(--doux); }
+.phrase-courante .courant { color: var(--accent); text-decoration: underline; }
+.phrase-courante .appui { font-weight: 700; color: #ff9b8f; }
+.phrase-suivante { font-size: 20px; color: var(--doux); margin: 0; }
+.commandes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.aide { color: var(--doux); font-size: 13px; }
+.entendu { color: var(--doux); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* --- plan ------------------------------------------------------------- */
+.plan { background: var(--panneau); border-left: 1px solid var(--bord); padding: 14px; overflow-y: auto; }
+.plan h2 { font-size: 17px; margin: 0 0 4px; }
+.plan h3 { font-size: 14px; color: var(--doux); margin: 18px 0 6px; }
+.infos { color: var(--doux); font-size: 13px; margin: 0 0 12px; }
+.sommaire .chap { font-weight: 600; color: var(--accent); margin: 12px 0 4px; font-size: 14px; }
+.sommaire .ph { font-size: 13px; color: var(--doux); padding: 3px 6px; border-radius: 4px; cursor: pointer;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sommaire .ph:hover { background: #21262d; color: var(--texte); }
+.sommaire .ph.active { background: rgba(88, 166, 255, .15); color: var(--texte); }
+.prises { list-style: none; padding: 0; margin: 0; font-size: 13px; color: var(--doux); }
+.prises li { padding: 3px 0; border-bottom: 1px solid #21262d; }
+
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1f6feb;
+  color: white; padding: 10px 18px; border-radius: 8px; opacity: 0; transition: opacity .3s; pointer-events: none;
+  max-width: 80%; }
+.toast.visible { opacity: 1; }
+.toast.erreur { background: #da3633; }
+
+/* ===================== Studio (navigateur) ===================== */
+body { display: flex; flex-direction: column; }
+main { height: auto; flex: 1; min-height: 0; }
+.barre-outils .groupe label.bouton-fichier { cursor: pointer; background: #21262d; border: 1px solid var(--bord);
+  border-radius: 6px; padding: 6px 12px; color: var(--texte); }
+.bouton-fichier:hover { border-color: var(--accent); }
+[hidden] { display: none !important; }
+
+.souffleur { min-height: 24px; color: #d2a8ff; font-size: 16px; transition: opacity .5s; }
+.souffleur:empty { opacity: 0; }
+
+.onglets { display: flex; gap: 6px; margin-bottom: 12px; position: sticky; top: -14px; background: var(--panneau);
+  padding: 4px 0; z-index: 1; }
+.onglets button { flex: 1; }
+.onglets button.actif { border-color: var(--accent); background: rgba(88, 166, 255, .12); }
+.onglet { display: none; }
+.onglet.actif { display: block; }
+.pastille:not(:empty) { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: #8957e5; color: white; font-size: 11px; line-height: 18px; margin-left: 4px; }
+
+.sommaire .ph { border-left: 3px solid transparent; }
+.sommaire .ph.ok { border-left-color: var(--ok); }
+.sommaire .ph.reprise { border-left-color: var(--attention); }
+.sommaire .ph.saute { border-left-color: var(--alerte); }
+
+.ia-entete { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ia-entete .infos { margin: 0; }
+.case { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 4px 0; }
+.ia-actions { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.propositions .proposition { display: block; width: 100%; text-align: left; margin: 6px 0; white-space: normal;
+  line-height: 1.35; }
+.debrief-texte { font-size: 13px; }
+.debrief-texte h4 { margin: 12px 0 4px; color: var(--accent); }
+.debrief-texte ul { padding-left: 18px; margin: 4px 0; }
+.debrief-texte p { margin: 4px 0; }
+.note-ia { font-size: 13px; padding: 6px 8px; border-left: 3px solid #8957e5; background: #1c2129; margin: 6px 0;
+  border-radius: 4px; }
+.note-ia.erreur { border-left-color: var(--alerte); }
+
+dialog { background: var(--panneau); color: var(--texte); border: 1px solid var(--bord); border-radius: 10px;
+  width: min(540px, 92vw); }
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+dialog h2 { font-size: 18px; margin-top: 0; }
+dialog label { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; color: var(--doux); }
+dialog input[type=text], dialog input[type=password] { background: #0d1117; color: var(--texte);
+  border: 1px solid var(--bord); border-radius: 6px; padding: 6px 8px; }
+dialog select { max-width: none; }
+
+/* Mode cabine (touche F) : rien d'autre que la bande, les phrases et le souffleur. */
+.cabine .barre-outils, .cabine .plan, .cabine .aide, .cabine .entendu { display: none; }
+.cabine main { grid-template-columns: 1fr; }
+.cabine .bande { height: 230px; }
+.cabine .mot { top: 88px; font-size: 62px; }
+.cabine .phrase-courante { font-size: 36px; }
+
+/* Petits écrans (portable, tablette) : le panneau passe sous la scène. */
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; height: auto; }
+  .plan { border-left: 0; border-top: 1px solid var(--bord); max-height: 60vh; }
+  .indicateurs { grid-template-columns: 1fr; }
+  .debit { text-align: left; }
+}
