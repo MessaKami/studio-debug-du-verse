@@ -35,7 +35,9 @@ kbd { font: 12px "Cascadia Mono", Consolas, monospace; background: #30363d; bord
 .vumetre div.sature { background: var(--alerte); }
 
 main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px); }
-.scene { display: flex; flex-direction: column; gap: 14px; padding: 16px 22px; overflow: hidden; }
+.scene { display: flex; flex-direction: column; gap: 14px; padding: 16px 22px; overflow: hidden auto; }
+/* Les blocs de la scène gardent leur taille : sur une fenêtre basse, la scène défile, la bande ne s'écrase jamais. */
+.scene > * { flex-shrink: 0; }
 .entete-scene { display: flex; justify-content: space-between; align-items: baseline; }
 .chapitre-courant { font-size: 18px; font-weight: 600; color: var(--accent); }
 .chrono { font: 22px "Cascadia Mono", Consolas, monospace; color: var(--doux); }
@@ -164,7 +166,9 @@ dialog select { max-width: none; }
 
 /* Petits écrans (portable, tablette) : le panneau passe sous la scène. */
 @media (max-width: 900px) {
-  main { grid-template-columns: 1fr; height: auto; }
+  html, body { height: auto; }
+  main { grid-template-columns: 1fr; height: auto; flex: none; }
+  .scene { overflow: visible; }
   .plan { border-left: 0; border-top: 1px solid var(--bord); max-height: 60vh; }
   .indicateurs { grid-template-columns: 1fr; }
   .debit { text-align: left; }
