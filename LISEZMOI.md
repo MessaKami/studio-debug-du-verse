@@ -133,6 +133,10 @@ Les deux lisent les mêmes scripts et écrivent des prises au même format.
 - Le vrai micro a été essayé dans Chrome le 11/12 (99 % du texte suivi). Un vrai LLM reste à essayer.
 - Chrome n'envoie souvent qu'un résultat « final » par paragraphe. Le studio suit donc aussi l'hypothèse en cours ;
   une relecture spontanée (sans `R`) peut n'être repérée qu'à la fin du paragraphe.
+- Si la reconnaissance entend mal les un ou deux derniers mots d'une phrase, la phrase compte quand même comme dite :
+  le texte n'attend plus un mot qu'elle n'entendra jamais.
+- Après une prise, le studio signale si le son a saturé (échantillons au maximum numérique) : baisse alors le gain
+  de sortie de ton préampli. Le bilan rangé dans le WAV garde aussi l'état de la bande toutes les 0,5 s (`trace`).
 
 ## Pour le dev
 
@@ -142,6 +146,8 @@ Pas de build, pas de dépendance :
 - `js/analyse.js` : script → mots. Même résultat que `analyse_script.py`, vérifié sur trois scripts.
 - `js/alignement.js` : le suivi de la lecture.
 - `js/moteur.js` : micro, WAV, reconnaissance vocale, lecteur fantôme.
+- `js/capture.js` : le fil audio (AudioWorklet) qui copie le micro. Il ne perd rien quand la page est occupée,
+  contrairement à l'ancien ScriptProcessor (34 trous en 5 s de page bloquée, contre 0).
 - `js/projet.js` : dossiers et prises.
 - `js/ia.js` : fournisseurs LLM et réalisateur.
 - `sw.js` : fonctionnement hors ligne ; il revalide chaque fichier auprès du serveur.

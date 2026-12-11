@@ -37,7 +37,7 @@
   class Aligneur {
     constructor(jetons, debutJeton = 0) {
       this.sous = [];
-      for (const j of jetons) for (const w of j.n) this.sous.push([Analyse.sansAccents(w), j.i]);
+      for (const j of jetons) for (const w of j.n) this.sous.push([Analyse.sansAccents(w), j.i, j.s]);
       this.nbJetons = jetons.length;
       this.cur = this.sousDeJeton(debutJeton);
       this.rates = 0;
@@ -72,13 +72,24 @@
       return null;
     }
     // Position (jeton suivant) si l'on ajoutait ces mots, sans modifier l'état.
+    // Fin de phrase mal entendue (« par ses peurs » pour « par ses bugs ») : si les derniers mots entendus
+    // ne collent pas et qu'il ne reste qu'un ou deux mots dans la phrase commencée, elle compte comme dite.
+    // Sans cela, le texte attend un mot que la reconnaissance n'entendra jamais.
+    finDePhrase(cur, rates) {
+      if (rates < 1 || cur <= 0 || cur >= this.sous.length) return cur;
+      const s = this.sous[cur][2];
+      if (this.sous[cur - 1][2] !== s) return cur;   // rien de cette phrase n'a encore été reconnu
+      let fin = cur;
+      while (fin < this.sous.length && this.sous[fin][2] === s) fin++;
+      return fin - cur <= Math.min(rates, 2) ? fin : cur;
+    }
     simuler(mots) {
-      let cur = this.cur;
+      let cur = this.cur, rates = 0;
       for (const mot of motsReconnus(mots)) {
         const j = this.chercher(cur, mot);
-        if (j !== null) cur = j + 1;
+        if (j !== null) { cur = j + 1; rates = 0; } else rates++;
       }
-      return this.jetonSuivant(cur);
+      return this.jetonSuivant(this.finDePhrase(cur, rates));
     }
     // Intègre un résultat définitif : [{word, start, end}]. Renvoie les jetons reconnus.
     valider(resultats) {
@@ -107,6 +118,8 @@
           }
         }
       }
+      const fin = this.finDePhrase(this.cur, this.rates);
+      if (fin !== this.cur) { this.cur = fin; this.rates = 0; this.recents = []; }
       return { jeton: this.jetonSuivant(), reconnus, retour, cible };
     }
   }

@@ -5,6 +5,8 @@
 
 (function () {
   const { Aligneur } = window.Alignement;
+  // Même « ?v= » que ce fichier : le module du fil audio est chargé dans la même version.
+  const VERSION = typeof document !== "undefined" && document.currentScript ? new URL(document.currentScript.src).search : "";
   const LATENCE_RECO = 0.5;   // retard moyen d'un résultat définitif (s)
   const DUREE_MOT = 0.32;     // durée moyenne d'un mot pour l'horodatage approximatif (s)
 
@@ -54,6 +56,7 @@
       this.finales = [];          // [t, texte] : ce que la reconnaissance a entendu, pour le réalisateur IA
       this.dernierEmis = -1; this.finPrecedente = 0;
       this.tMots = []; this.vus = 0;   // heure d'apparition de chaque mot dans l'hypothèse en cours
+      this.ignorer = 0; this.dernierPartiel = "";   // après un R : mots de l'hypothèse déjà comptés
       this.commence = new Date();
     }
     secondes() { return (performance.now() - this.t0) / 1000; }
@@ -68,19 +71,24 @@
       if (!texte) return;
       // Chrome peut garder un paragraphe entier en hypothèse : on note quand chaque mot apparaît,
       // pour le dater quand le résultat final arrive.
-      const n = texte.split(/\s+/).filter(Boolean).length;
+      const tous = texte.split(/\s+/).filter(Boolean);
       const t = Math.max(this.finPrecedente, this.secondes() - LATENCE_RECO);
-      for (let k = this.vus; k < n; k++) this.tMots[k] = t;
-      this.vus = n;
-      this.m.emettre({ type: "entendu", texte, final: false });   // avant la position : les mots vont dans la bonne phrase
-      this.emettrePosition(this.aligneur.simuler(texte), false);
+      for (let k = this.vus; k < tous.length; k++) this.tMots[k] = t;
+      this.vus = tous.length;
+      this.dernierPartiel = texte;
+      // Après un R, l'hypothèse de Chrome contient encore les mots dits avant : seuls les suivants comptent.
+      const suite = tous.slice(this.ignorer).join(" ");
+      if (!suite) return;
+      this.m.emettre({ type: "entendu", texte: suite, final: false });   // avant la position : les mots vont dans la bonne phrase
+      this.emettrePosition(this.aligneur.simuler(suite), false);
     }
     // Temps approximatifs des mots d'un résultat final : fin d'un mot = heure de son apparition dans
     // l'hypothèse ; les mots apparus ensemble se partagent l'intervalle ; les autres sont répartis avant la fin.
-    dater(mots, fin) {
+    // `decalage` : rang du premier de ces mots dans l'hypothèse (après un R, les premiers sont déjà comptés).
+    dater(mots, fin, decalage = 0) {
       const n = mots.length, fins = new Array(n);
       let derniere = -1;
-      for (let k = 0; k < n; k++) if (this.tMots[k] != null) { fins[k] = this.tMots[k]; derniere = k; }
+      for (let k = 0; k < n; k++) if (this.tMots[decalage + k] != null) { fins[k] = this.tMots[decalage + k]; derniere = k; }
       const base = derniere >= 0 ? fins[derniere] : Math.max(this.finPrecedente, fin - n * DUREE_MOT);
       for (let k = derniere + 1; k < n; k++) fins[k] = base + (fin - base) * (k - derniere) / (n - 1 - derniere);
       let prec = this.finPrecedente;
@@ -94,15 +102,14 @@
         for (let i = 0; i < m; i++) res.push({ word: mots[k + i], start: a + i * pas, end: a + (i + 1) * pas });
         prec = f; k += m;
       }
-      this.tMots = []; this.vus = 0;
       return res;
     }
-    final(texte) {
-      const mots = texte.split(/\s+/).filter(Boolean);
-      if (!mots.length) return;
+    // Intègre des mots définitifs : horodatage, alignement, occurrences. Renvoie le bilan de l'aligneur.
+    integrer(mots, decalage) {
       const fin = Math.max(this.finPrecedente, this.secondes() - LATENCE_RECO);
-      const resultats = this.dater(mots, fin);
+      const resultats = this.dater(mots, fin, decalage);
       this.finPrecedente = fin;
+      const texte = mots.join(" ");
       this.finales.push([Math.round(fin * 1000) / 1000, texte]);
       const bilan = this.aligneur.valider(resultats);
       for (const [jeton, d, f] of bilan.reconnus) {
@@ -111,9 +118,24 @@
       }
       if (bilan.retour) this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise_detectee", jeton: bilan.cible != null ? bilan.cible : bilan.jeton });
       this.m.emettre({ type: "entendu", texte, final: true });   // avant la position : la phrase terminée garde ses derniers mots
+      return bilan;
+    }
+    final(texte) {
+      const decalage = this.ignorer;
+      const mots = texte.split(/\s+/).filter(Boolean).slice(decalage);
+      this.ignorer = 0; this.dernierPartiel = "";
+      if (!mots.length) { this.tMots = []; this.vus = 0; return; }
+      const bilan = this.integrer(mots, decalage);
+      this.tMots = []; this.vus = 0;
       this.emettrePosition(bilan.jeton, true, bilan.retour, bilan.cible);
     }
     reprise(jeton) {
+      // Ce qui a été dit avant le R est compté tout de suite, à sa place. La relecture repart ensuite d'une
+      // hypothèse vide : sinon ces mots, retrouvés dans la phrase relue, font croire que tu es loin devant
+      // et la bande accélère d'un coup.
+      const tous = this.dernierPartiel.split(/\s+/).filter(Boolean);
+      if (tous.length > this.ignorer) this.integrer(tous.slice(this.ignorer), this.ignorer);
+      this.ignorer = tous.length;
       this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise", jeton });
       this.aligneur.placer(jeton);
       this.dernierEmis = -1;   // l'hypothèse en cours continue : ses mots gardent leur heure
@@ -163,12 +185,23 @@
       this.flux = await navigator.mediaDevices.getUserMedia({ audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined, channelCount: { ideal: 2 },
         echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      this.ctx = new AudioContext();
+      // Rien n'est joué : de grands tampons ne gênent pas et évitent les décrochages.
+      this.ctx = new AudioContext({ latencyHint: "playback" });
       const source = this.ctx.createMediaStreamSource(this.flux);
-      const proc = this.ctx.createScriptProcessor(4096, 2, 1);
-      proc.onaudioprocess = (e) => this.audio(e.inputBuffer);
-      source.connect(proc); proc.connect(this.ctx.destination);
-      this.noeud = proc;
+      let noeud;
+      try {   // fil audio (AudioWorklet) : aucun son perdu quand la page est occupée
+        await this.ctx.audioWorklet.addModule(`js/capture.js${VERSION}`);
+        noeud = new AudioWorkletNode(this.ctx, "capture-micro",
+          { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 2, channelCountMode: "explicit" });
+        noeud.port.onmessage = (e) => this.audio({ numberOfChannels: e.data.length, length: e.data[0].length, getChannelData: (c) => e.data[c] });
+        this.capture = "worklet";
+      } catch (_) {   // navigateur ancien : l'ancienne méthode, sur la page
+        noeud = this.ctx.createScriptProcessor(4096, 2, 1);
+        noeud.onaudioprocess = (e) => this.audio(e.inputBuffer);
+        this.capture = "script";
+      }
+      source.connect(noeud); noeud.connect(this.ctx.destination);
+      this.noeud = noeud;
       return this.flux.getAudioTracks()[0].label;
     }
     fermerMicro() {
@@ -199,6 +232,11 @@
           mono = new Float32Array(n);
           for (let i = 0; i < n; i++) mono[i] = (canaux[0][i] + canaux[1][i]) / 2;
         } else mono = new Float32Array(canaux[Math.min(Math.max(0, this.canal), canaux.length - 1)]);
+        for (let i = 0; i < n; i++) {   // saturations : échantillons au plafond numérique
+          const a = Math.abs(mono[i]);
+          if (a > this.crete) this.crete = a;
+          if (a >= 0.999) this.satures++;
+        }
         this.morceaux.push(mono);
       }
     }
@@ -246,11 +284,16 @@
       if (!this.ctx) throw new Error("Aucun micro ouvert : choisis un micro en haut de la page.");
       if (this.ctx.state === "suspended") await this.ctx.resume();
       this.enregistre = enregistrer; this.morceaux = enregistrer ? [] : null; this.debutAudio = performance.now();
+      this.satures = 0; this.crete = 0;
       if (!Moteur.recoDisponible()) this.emettre({ type: "erreur", message: "Ce navigateur n'a pas de reconnaissance vocale : utilise Chrome ou Edge." });
       else await this.demarrerReco();
     }
 
-    reprise(jeton) { if (this.session) this.session.reprise(jeton); }
+    reprise(jeton) {
+      if (!this.session) return;
+      this.session.reprise(jeton);
+      if (this.demo && this.demo.reprendre) this.demo.reprendre(jeton);
+    }
 
     // Termine la prise. Renvoie { bilan, wav (Blob|null), nom }
     // `extra` : champs ajoutés au bilan avant qu'il soit rangé dans le WAV (ex. tempo_reel).
@@ -266,6 +309,7 @@
       const duree = audio ? audio.reduce((a, m) => a + m.length, 0) / frequence : s.secondes();
       this.morceaux = null; this.enregistre = false;
       const bilan = Object.assign(s.terminer(audio ? `${nom}.wav` : null, frequence, duree), extra);
+      if (audio) Object.assign(bilan, { saturations: this.satures, crete_dbfs: Math.round(200 * Math.log10(this.crete + 1e-9)) / 10, capture: this.capture });
       // Le bilan voyage aussi dans le WAV : une prise téléchargée seule ne perd rien.
       const wav = audio ? encoderWav(audio, frequence, JSON.stringify(bilan)) : null;
       return { bilan, wav, nom };
@@ -279,6 +323,8 @@
       this.actif = true;
       const J = script.jetons;
       let i = debut, t = performance.now() + 3000, tampon = [], repris = false;
+      // Touche R : le lecteur fantôme relit depuis la phrase demandée, et l'hypothèse continue (comme Chrome).
+      this.reprendre = (jeton) => { i = jeton; t = performance.now() + 700; };
       const pas = () => {
         if (!this.actif) return;
         const maintenant = performance.now();
@@ -303,5 +349,5 @@
     arreter() { this.actif = false; clearTimeout(this.minuteur); clearInterval(this.niveau); }
   }
 
-  window.MoteurStudio = { Moteur, Demo, encoderWav };
+  window.MoteurStudio = { Moteur, Demo, Session, encoderWav };
 })();

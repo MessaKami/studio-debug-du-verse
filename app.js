@@ -22,6 +22,7 @@ const etat = {
   attendre: true,
   suivre: localStorage.getItem("suivre") !== "0",   // la bande accélère si tu lis plus vite qu'elle
   vitesse: 1, tempos: [], dernierEchantillon: 0,
+  trace: [], derniereTrace: 0,   // état de la bande toutes les 0,5 s, rangé dans le bilan (diagnostic)
   court: false,          // la bande défile (prise ou répétition en cours)
   horloge: 0,            // temps cible courant sur la bande (s)
   debut: 0,              // jeton de départ de la prochaine prise
@@ -476,6 +477,7 @@ async function demarrer() {
   etat.ecartLisse = 0;
   etat.historique = [];
   etat.tempos = []; etat.dernierEchantillon = 0; etat.vitesse = 1;
+  etat.trace = []; etat.derniereTrace = 0;
   $("adopter").hidden = true;
   $("debit").textContent = "Ton tempo : —";
   etat.debutReel = performance.now() / 1000;
@@ -505,7 +507,8 @@ async function arreter() {
     terminerPhrase(sv.phrase, sv.tEntree, performance.now() / 1000, motsEnAttente(sv), true);
   // Ton tempo sur la prise : médiane des mesures (une par seconde), rangée dans le bilan.
   const tempoPrise = etat.tempos.length >= 5 ? mediane(etat.tempos) : null;
-  const res = moteur.arreter(tempoPrise ? { tempo_reel: Math.round(tempoPrise), tempo_bande: etat.tempo } : undefined);
+  const res = moteur.arreter(Object.assign({ trace: etat.trace },
+    tempoPrise ? { tempo_reel: Math.round(tempoPrise), tempo_bande: etat.tempo } : {}));
   const suivi = etat.suivi;
   etat.suivi = null;
   arreterLocal();
@@ -518,7 +521,9 @@ async function arreter() {
   etat.dernierePrise = { nom: res.nom, bilan: res.bilan, suivi, entree: etat.entree, titre: etat.titre };
   colorerSommaire(res.bilan, suivi);
   const infoTempo = tempoPrise ? ` · ton tempo : ${Math.round(tempoPrise)}` : "";
-  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}`);
+  const sat = res.bilan.saturations;
+  const infoSat = sat ? ` · ⚠ le son a saturé ${sat} fois (crête ${res.bilan.crete_dbfs} dBFS) : baisse le gain de sortie du préampli` : "";
+  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}${infoSat}`, !!sat);
   else toast(`${$("demo").checked ? "Démo" : "Répétition"} terminée · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}`);
   if (tempoPrise && Math.abs(tempoPrise - etat.tempo) >= 8) proposerTempo(tempoPrise);
   afficherPrises(await Projet.listerPrises(etat.entree));
@@ -693,6 +698,11 @@ function majTempo(dt) {
   curseur.style.background = Math.abs(e) <= TOLERANCE ? "var(--ok)" : (Math.abs(e) > 2 ? "var(--alerte)" : "var(--attention)");
 
   const maintenant = performance.now() / 1000;
+  if (maintenant - etat.derniereTrace >= 0.5) {   // [t, horloge, jeton lu, vitesse, attente]
+    etat.derniereTrace = maintenant;
+    etat.trace.push([Math.round((maintenant - etat.debutReel) * 10) / 10, Math.round(etat.horloge * 10) / 10,
+      etat.lecteur, Math.round(etat.vitesse * 100) / 100, etat.attente ? 1 : 0]);
+  }
   etat.historique = etat.historique.filter(([t]) => maintenant - t <= FENETRE_DEBIT);
   if (etat.historique.length >= 2) {
     const [t0, j0] = etat.historique[0];
