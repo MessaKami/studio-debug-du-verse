@@ -25,6 +25,8 @@ Utilise **Chrome ou Edge**. Firefox et Safari n'ont ni la reconnaissance vocale 
 
 1. **📁 Dossier** : choisis `E:\StarCitizen` (ou `E:\StarCitizen\videos`). Le studio liste tous les
    `script*.md` de tes vidéos. Il retient le dossier : à la session suivante, un clic suffit pour le rouvrir.
+   Ou **⤒ Importer** un seul script `.md` : le studio le garde dans le navigateur, même après un rechargement
+   de la page. Les prises sont alors téléchargées.
 2. **🎙 Activer le micro** : accepte. Choisis ta Focusrite et l'entrée (1, 2 ou 1+2).
 3. Choisis `2026-12-alpha-5-0-ptu / script-v2.md`, règle le tempo, puis appuie sur **Espace**.
 

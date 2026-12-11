@@ -765,7 +765,7 @@ function brancher() {
   $("importer").onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;
-    const chemin = Projet.importer(f.name, await f.text());
+    const chemin = await Projet.importer(f.name, await f.text());
     await chargerListe();
     $("choix-script").value = chemin;
     await chargerScript(chemin);

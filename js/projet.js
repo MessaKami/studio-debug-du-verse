@@ -31,6 +31,8 @@
     dossierDisponible: () => "showDirectoryPicker" in window,
 
     async restaurer() {
+      // Scripts importés : gardés dans le navigateur, pour survivre à un rechargement de la page.
+      try { for (const [chemin, f] of Object.entries((await idbGet("importes")) || {})) this.importes.set(chemin, f); } catch (_) { /* rien de gardé */ }
       const h = await idbGet("racine");
       if (!h) return;
       try {
@@ -45,9 +47,10 @@
       await idbSet("racine", h);
       return h.name;
     },
-    importer(nom, texte) {
+    async importer(nom, texte) {
       const chemin = `import/${nom}`;
       this.importes.set(chemin, { texte, modifie: Date.now() });
+      try { await idbSet("importes", Object.fromEntries(this.importes)); } catch (_) { /* gardé pour cette session seulement */ }
       return chemin;
     },
 
