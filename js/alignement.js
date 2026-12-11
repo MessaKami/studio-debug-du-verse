@@ -5,7 +5,9 @@
 
 (function () {
   const Analyse = typeof module !== "undefined" ? require("./analyse.js") : window.Analyse;
-  const FENETRE = 15, FENETRE_COURTS = 3, RECUL_MAX = 120, RATES_AVANT_RECUL = 3;
+  // Mots de 3 lettres ou moins (« mot », « une », « est ») : ils n'avancent que de 3 mots au plus, sinon un mot
+  // mal entendu fait sauter le suivi loin en avant.
+  const FENETRE = 15, FENETRE_COURTS = 3, COURT = 3, RECUL_MAX = 120, RATES_AVANT_RECUL = 3;
 
   // Équivalent de difflib.SequenceMatcher(None, a, b).ratio()
   function blocs(a, alo, ahi, b, blo, bhi) {
@@ -40,15 +42,16 @@
       this.cur = this.sousDeJeton(debutJeton);
       this.rates = 0;
       this.recents = [];
+      this.sur = this.cur;   // fin de la lecture confirmée (deux mots qui se suivent)
     }
     sousDeJeton(jeton) {
       const k = this.sous.findIndex(([, j]) => j >= jeton);
       return k < 0 ? this.sous.length : k;
     }
     jetonSuivant(cur = this.cur) { return cur < this.sous.length ? this.sous[cur][1] : this.nbJetons; }
-    placer(jeton) { this.cur = this.sousDeJeton(jeton); this.rates = 0; this.recents = []; }
+    placer(jeton) { this.cur = this.sousDeJeton(jeton); this.rates = 0; this.recents = []; this.sur = this.cur; }
     chercher(cur, mot) {
-      const limite = mot.length <= 2 ? FENETRE_COURTS : FENETRE;
+      const limite = mot.length <= COURT ? FENETRE_COURTS : FENETRE;
       const seuil = mot.length <= 3 ? 1.0 : 0.8;
       for (let d = 0; d < limite; d++) {
         const j = cur + d;
@@ -86,6 +89,7 @@
           this.recents = [...this.recents, mot].slice(-3);
           const j = this.chercher(this.cur, mot);
           if (j !== null) {
+            if (j === this.cur) this.sur = Math.max(this.sur, j + 1);   // mot attendu : la lecture est confirmée
             this.cur = j + 1; this.rates = 0;
             reconnus.push([this.sous[j][1], r.start || 0, r.end || 0]);
             continue;
@@ -94,7 +98,10 @@
           if (this.rates >= RATES_AVANT_RECUL) {
             const k = this.chercherRecul(this.cur, this.recents);
             if (k !== null) {
-              this.cur = k; this.rates = 0; retour = true; cible = this.sous[k - 1][1];
+              // Reprise seulement si l'on revient avant la lecture confirmée ; sinon, c'est le suivi
+              // qui corrige un saut en avant de trop (mot mal entendu).
+              if (k - this.recents.length < this.sur) { retour = true; cible = this.sous[k - 1][1]; this.sur = k; }
+              this.cur = k; this.rates = 0;
               reconnus.push([this.sous[k - 1][1], r.start || 0, r.end || 0]);
             }
           }
