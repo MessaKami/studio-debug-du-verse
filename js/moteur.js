@@ -53,27 +53,55 @@
       this.occurrences = new Map();
       this.finales = [];          // [t, texte] : ce que la reconnaissance a entendu, pour le réalisateur IA
       this.dernierEmis = -1; this.finPrecedente = 0;
+      this.tMots = []; this.vus = 0;   // heure d'apparition de chaque mot dans l'hypothèse en cours
       this.commence = new Date();
     }
     secondes() { return (performance.now() - this.t0) / 1000; }
-    emettrePosition(jeton, ferme, retour = false) {
+    // `cible` : pour une reprise, un jeton de la phrase relue (la position, elle, peut être plus loin).
+    emettrePosition(jeton, ferme, retour = false, cible = null) {
       if (jeton !== this.dernierEmis || retour || ferme) {   // une position définitive passe toujours (suivi des phrases)
         this.dernierEmis = jeton;
-        this.m.emettre({ type: "pos", jeton, ferme, retour });
+        this.m.emettre({ type: "pos", jeton, ferme, retour, cible });
       }
     }
     partiel(texte) {
       if (!texte) return;
+      // Chrome peut garder un paragraphe entier en hypothèse : on note quand chaque mot apparaît,
+      // pour le dater quand le résultat final arrive.
+      const n = texte.split(/\s+/).filter(Boolean).length;
+      const t = Math.max(this.finPrecedente, this.secondes() - LATENCE_RECO);
+      for (let k = this.vus; k < n; k++) this.tMots[k] = t;
+      this.vus = n;
+      this.m.emettre({ type: "entendu", texte, final: false });   // avant la position : les mots vont dans la bonne phrase
       this.emettrePosition(this.aligneur.simuler(texte), false);
-      this.m.emettre({ type: "entendu", texte, final: false });
+    }
+    // Temps approximatifs des mots d'un résultat final : fin d'un mot = heure de son apparition dans
+    // l'hypothèse ; les mots apparus ensemble se partagent l'intervalle ; les autres sont répartis avant la fin.
+    dater(mots, fin) {
+      const n = mots.length, fins = new Array(n);
+      let derniere = -1;
+      for (let k = 0; k < n; k++) if (this.tMots[k] != null) { fins[k] = this.tMots[k]; derniere = k; }
+      const base = derniere >= 0 ? fins[derniere] : Math.max(this.finPrecedente, fin - n * DUREE_MOT);
+      for (let k = derniere + 1; k < n; k++) fins[k] = base + (fin - base) * (k - derniere) / (n - 1 - derniere);
+      let prec = this.finPrecedente;
+      for (let k = 0; k < n; k++) { fins[k] = Math.min(fin, Math.max(prec, fins[k] == null ? prec : fins[k])); prec = fins[k]; }
+      const res = [];
+      prec = this.finPrecedente;
+      for (let k = 0; k < n;) {
+        let m = 1;
+        while (k + m < n && fins[k + m] === fins[k]) m++;
+        const f = fins[k], a = Math.max(prec, f - m * DUREE_MOT), pas = (f - a) / m;
+        for (let i = 0; i < m; i++) res.push({ word: mots[k + i], start: a + i * pas, end: a + (i + 1) * pas });
+        prec = f; k += m;
+      }
+      this.tMots = []; this.vus = 0;
+      return res;
     }
     final(texte) {
       const mots = texte.split(/\s+/).filter(Boolean);
       if (!mots.length) return;
       const fin = Math.max(this.finPrecedente, this.secondes() - LATENCE_RECO);
-      const debut = Math.max(this.finPrecedente, fin - mots.length * DUREE_MOT);
-      const pas = (fin - debut) / mots.length;
-      const resultats = mots.map((w, k) => ({ word: w, start: debut + k * pas, end: debut + (k + 1) * pas }));
+      const resultats = this.dater(mots, fin);
       this.finPrecedente = fin;
       this.finales.push([Math.round(fin * 1000) / 1000, texte]);
       const bilan = this.aligneur.valider(resultats);
@@ -81,15 +109,15 @@
         if (!this.occurrences.has(jeton)) this.occurrences.set(jeton, []);
         this.occurrences.get(jeton).push([Math.round(d * 1000) / 1000, Math.round(f * 1000) / 1000]);
       }
-      if (bilan.retour) this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise_detectee", jeton: bilan.jeton });
+      if (bilan.retour) this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise_detectee", jeton: bilan.cible != null ? bilan.cible : bilan.jeton });
       this.m.emettre({ type: "entendu", texte, final: true });   // avant la position : la phrase terminée garde ses derniers mots
-      this.emettrePosition(bilan.jeton, true, bilan.retour);
+      this.emettrePosition(bilan.jeton, true, bilan.retour, bilan.cible);
     }
     reprise(jeton) {
       this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "reprise", jeton });
       this.aligneur.placer(jeton);
-      this.dernierEmis = -1;
-      this.emettrePosition(this.aligneur.jetonSuivant(), true, true);
+      this.dernierEmis = -1;   // l'hypothèse en cours continue : ses mots gardent leur heure
+      this.emettrePosition(this.aligneur.jetonSuivant(), true, true, jeton);
     }
     terminer(nomWav, frequence, duree) {
       const J = this.script.jetons;
@@ -264,7 +292,8 @@
         if (!repris && ph && j.i === ph.fin && j.s === 3) {   // simule une erreur : on relit la phrase
           repris = true; session.final(tampon.join(" ")); tampon = []; i = ph.debut; t += 700; this.minuteur = setTimeout(pas, 50); return;
         }
-        if (j.p >= 0.5 || tampon.length >= 8) { session.final(tampon.join(" ")); tampon = []; }
+        // Comme Chrome : un résultat final seulement aux longues pauses (souvent une fin de partie).
+        if (j.p >= 2 || tampon.length >= 80) { session.final(tampon.join(" ")); tampon = []; }
         i++;
         this.minuteur = setTimeout(pas, 50);
       };

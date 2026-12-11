@@ -100,10 +100,10 @@ function markdownSimple(md) {
 function recevoir(m) {
   switch (m.type) {
     case "niveau": afficherNiveau(m); break;
-    case "pos": positionLecteur(m.jeton, m.retour, m.ferme); break;
+    case "pos": positionLecteur(m.jeton, m.retour, m.ferme, m.cible); break;
     case "entendu":
       $("entendu").textContent = m.texte || "—";
-      if (m.final && etat.suivi) { etat.suivi.entendu.push(m.texte); etat.suivi.transcription.push(m.texte); }
+      if (etat.suivi) recevoirEntendu(etat.suivi, m.texte, m.final);
       break;
     case "erreur": toast(m.message, true); break;
   }
@@ -305,12 +305,12 @@ function placer(jeton) {
   majPhrase(true);
 }
 
-function positionLecteur(jeton, retour, ferme) {
+function positionLecteur(jeton, retour, ferme, cible) {
   if (!etat.court) return;
   const J = etat.jetons;
   const ancien = etat.lecteur;
   const nouveau = Math.max(etat.debut, Math.min(jeton, J.length));
-  suivrePhrases(nouveau, retour, ferme);
+  suivrePhrases(nouveau, retour, ferme, cible);
   if (nouveau === ancien && !retour) return;
   etat.lecteur = nouveau;
   if (nouveau > ancien) {
@@ -331,32 +331,77 @@ function positionLecteur(jeton, retour, ferme) {
 }
 
 // Découpe la prise en phrases dites : durée réelle, reprises, ce qui a été entendu.
-function suivrePhrases(nouveau, retour, ferme) {
+function suivrePhrases(nouveau, retour, ferme, cibleJeton) {
   const s = etat.suivi;
   if (!s) return;
   const J = etat.jetons;
   const ph = nouveau < J.length ? J[nouveau].s : etat.phrases.length;
   const maintenant = performance.now() / 1000;
   if (retour) {
-    const cible = Math.min(ph, etat.phrases.length - 1);
-    s.reprises.set(cible, (s.reprises.get(cible) || 0) + 1);
-    s.phrase = cible; s.tEntree = maintenant; s.entendu = [];
-    return;
+    // La reprise compte pour la phrase relue. Chrome la signale souvent en retard (au résultat final) :
+    // tu peux déjà être plus loin, alors le suivi ne recule que si tu es vraiment revenu en arrière.
+    const relue = cibleJeton != null && cibleJeton < J.length ? J[cibleJeton].s : Math.min(ph, etat.phrases.length - 1);
+    s.reprises.set(relue, (s.reprises.get(relue) || 0) + 1);
+    const deja = s.stats.filter((x) => x.numero === relue + 1).pop();
+    if (deja) deja.reprises = s.reprises.get(relue);
+    if (ph <= s.phrase) {
+      s.phrase = Math.min(ph, etat.phrases.length - 1); s.tEntree = maintenant;
+      s.reste = []; s.pris = s.mots.length;   // la lecture ratée ne compte pas
+      return;
+    }
   }
-  if (!ferme || ph <= s.phrase) return;
-  for (let k = s.phrase; k < ph; k++) terminerPhrase(k, k === s.phrase ? s.tEntree : maintenant, maintenant);
+  // On avance aussi sur l'hypothèse en cours (pas seulement sur les résultats finals) : Chrome n'envoie
+  // souvent qu'un résultat final par paragraphe, à la première longue pause.
+  if (ph <= s.phrase) return;
+  // Répartit les mots en attente, dans l'ordre : la phrase quittée, les phrases sautées (autant de mots
+  // qu'écrits), puis le début de la nouvelle phrase, déjà entamé, qui reste en attente.
+  const attente = motsEnAttente(s);
+  const ecrits = (a, b) => { let n = 0; for (let i = a; i < b; i++) n += J[i].n.length; return n; };
+  let dispo = Math.max(0, attente.length - (ph < etat.phrases.length ? ecrits(etat.phrases[ph].debut, nouveau) : 0));
+  const parts = [];
+  for (let k = ph - 1; k > s.phrase; k--) {
+    parts[k] = Math.min(dispo, ecrits(etat.phrases[k].debut, etat.phrases[k].fin + 1));
+    dispo -= parts[k];
+  }
+  parts[s.phrase] = dispo;
+  let pos = 0;
+  for (let k = s.phrase; k < ph; k++) {
+    terminerPhrase(k, k === s.phrase ? s.tEntree : maintenant, maintenant, attente.slice(pos, pos + parts[k]));
+    pos += parts[k];
+  }
+  consommer(s, pos);
   s.phrase = ph; s.tEntree = maintenant;
 }
-function terminerPhrase(k, t0, t1) {
+// Mots entendus pas encore rangés dans une phrase : `reste` (résultats finals) puis l'hypothèse en cours,
+// dont les `pris` premiers mots sont déjà rangés.
+function recevoirEntendu(s, texte, final) {
+  const mots = (texte || "").split(/\s+/).filter(Boolean);
+  if (final) {
+    s.reste.push(...mots.slice(s.pris));
+    s.mots = []; s.pris = 0;
+    s.transcription.push(texte);
+  } else {
+    s.mots = mots;
+    s.pris = Math.min(s.pris, mots.length);
+  }
+}
+function motsEnAttente(s) {
+  return [...s.reste, ...s.mots.slice(s.pris)];
+}
+function consommer(s, n) {
+  const r = Math.min(n, s.reste.length);
+  s.reste = s.reste.slice(r);
+  s.pris = Math.min(s.mots.length, s.pris + n - r);
+}
+function terminerPhrase(k, t0, t1, mots, sansNote) {
   const s = etat.suivi, ph = etat.phrases[k], J = etat.jetons;
   if (!ph) return;
   let prevue = 0;
   for (let i = ph.debut; i <= ph.fin; i++) prevue += J[i].duree + (i < ph.fin ? J[i].pause : 0);
-  const info = { numero: k + 1, ecrit: ph.texte, entendu: s.entendu.join(" "),
+  const info = { numero: k + 1, ecrit: ph.texte, entendu: (mots || []).join(" "),
     dureeReelle: Math.max(0, t1 - t0), dureePrevue: prevue, reprises: s.reprises.get(k) || 0 };
-  s.entendu = [];
   s.stats.push(info);
-  if ($("ia-direct").checked) Realisateur.phraseTerminee(info);
+  if (!sansNote && $("ia-direct").checked) Realisateur.phraseTerminee(info);
 }
 
 function reprise(jetonForce) {
@@ -436,7 +481,7 @@ async function demarrer() {
   etat.debutReel = performance.now() / 1000;
   etat.horloge = etat.jetons[etat.debut].debut - DECOMPTE;
   etat.suivi = { phrase: etat.jetons[etat.debut].s, tEntree: etat.debutReel + DECOMPTE, reprises: new Map(),
-    stats: [], entendu: [], transcription: [] };
+    stats: [], reste: [], mots: [], pris: 0, transcription: [] };
   marquerDits(etat.debut);
   majPhrase(true);
   garderEcranAllume(true);
@@ -454,6 +499,10 @@ async function demarrer() {
 }
 
 async function arreter() {
+  // Prise arrêtée en cours de phrase : la phrase entamée entre quand même dans le bilan (sans note en direct).
+  const sv = etat.suivi;
+  if (sv && sv.phrase < etat.phrases.length && motsEnAttente(sv).length)
+    terminerPhrase(sv.phrase, sv.tEntree, performance.now() / 1000, motsEnAttente(sv), true);
   // Ton tempo sur la prise : médiane des mesures (une par seconde), rangée dans le bilan.
   const tempoPrise = etat.tempos.length >= 5 ? mediane(etat.tempos) : null;
   const res = moteur.arreter(tempoPrise ? { tempo_reel: Math.round(tempoPrise), tempo_bande: etat.tempo } : undefined);

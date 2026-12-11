@@ -128,7 +128,9 @@ Les deux lisent les mêmes scripts et écrivent des prises au même format.
 - La reconnaissance du navigateur s'arrête parfois d'elle-même. Le studio la relance, et le suivi rattrape les quelques mots perdus.
 - Selon la version de Chrome, la reconnaissance peut écouter le micro par défaut de Windows et non celui que tu as choisi.
   L'enregistrement, lui, utilise bien le micro choisi. Le plus simple : mets la Focusrite par défaut dans Windows.
-- Les tests ont été faits en mode démo (lecteur fantôme et IA factice). Le vrai micro et un vrai LLM restent à essayer.
+- Le vrai micro a été essayé dans Chrome le 11/12 (99 % du texte suivi). Un vrai LLM reste à essayer.
+- Chrome n'envoie souvent qu'un résultat « final » par paragraphe. Le studio suit donc aussi l'hypothèse en cours ;
+  une relecture spontanée (sans `R`) peut n'être repérée qu'à la fin du paragraphe.
 
 ## Pour le dev
 
@@ -140,4 +142,6 @@ Pas de build, pas de dépendance :
 - `js/moteur.js` : micro, WAV, reconnaissance vocale, lecteur fantôme.
 - `js/projet.js` : dossiers et prises.
 - `js/ia.js` : fournisseurs LLM et réalisateur.
-- `sw.js` : fonctionnement hors ligne.
+- `sw.js` : fonctionnement hors ligne ; il revalide chaque fichier auprès du serveur.
+- À chaque mise en ligne, change le `?v=` des fichiers dans `index.html` : sinon Chrome peut resservir
+  l'ancienne version pendant 10 minutes (cache de GitHub Pages).

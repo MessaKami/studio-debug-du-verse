@@ -80,7 +80,7 @@
     // Intègre un résultat définitif : [{word, start, end}]. Renvoie les jetons reconnus.
     valider(resultats) {
       const reconnus = [];
-      let retour = false;
+      let retour = false, cible = null;   // cible : jeton où le suivi a reculé (dans la phrase relue)
       for (const r of resultats) {
         for (const mot of motsReconnus(r.word || "")) {
           this.recents = [...this.recents, mot].slice(-3);
@@ -94,13 +94,13 @@
           if (this.rates >= RATES_AVANT_RECUL) {
             const k = this.chercherRecul(this.cur, this.recents);
             if (k !== null) {
-              this.cur = k; this.rates = 0; retour = true;
+              this.cur = k; this.rates = 0; retour = true; cible = this.sous[k - 1][1];
               reconnus.push([this.sous[k - 1][1], r.start || 0, r.end || 0]);
             }
           }
         }
       }
-      return { jeton: this.jetonSuivant(), reconnus, retour };
+      return { jeton: this.jetonSuivant(), reconnus, retour, cible };
     }
   }
 
