@@ -145,6 +145,14 @@ function afficherNiveau(m) {
     barre.style.width = `${Math.min(100, Math.max(0, (m.db[c] + 60) / 60 * 100))}%`;
     barre.classList.toggle("sature", m.crete[c] >= 0.98);
   }
+  // Crête de l'entrée enregistrée, gardée 3 s : le chiffre à regarder pour régler le gain (viser −10 dBFS).
+  const canal = Number($("choix-canal").value);
+  const c = canal === -1 ? Math.max(...m.crete) : (m.crete[Math.min(Math.max(0, canal), m.crete.length - 1)] || 0);
+  const db = 20 * Math.log10(c + 1e-9), maintenant = performance.now();
+  if (!etat.creteTenue || db >= etat.creteTenue.db || maintenant - etat.creteTenue.t > 3000) etat.creteTenue = { db, t: maintenant };
+  const v = etat.creteTenue.db, e = $("crete");
+  e.textContent = v < -60 ? "— dB" : `${Math.round(v)} dB`;
+  e.className = `crete ${v > -1 ? "alerte" : v > -6 ? "attention" : v > -30 ? "ok" : ""}`;
 }
 
 // ---------------------------------------------------------------- scripts

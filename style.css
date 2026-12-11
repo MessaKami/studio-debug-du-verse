@@ -33,6 +33,10 @@ kbd { font: 12px "Cascadia Mono", Consolas, monospace; background: #30363d; bord
 .vumetre { width: 90px; display: flex; flex-direction: column; gap: 3px; }
 .vumetre div { height: 6px; width: 0; background: var(--ok); border-radius: 3px; transition: width 80ms linear; }
 .vumetre div.sature { background: var(--alerte); }
+.crete { min-width: 4.5em; font-variant-numeric: tabular-nums; font-size: 0.85em; color: var(--doux); }
+.crete.ok { color: var(--ok); }
+.crete.attention { color: var(--attention); }
+.crete.alerte { color: var(--alerte); font-weight: 600; }
 
 main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px); }
 .scene { display: flex; flex-direction: column; gap: 14px; padding: 16px 22px; overflow: hidden auto; }

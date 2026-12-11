@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icone.svg" type="image/svg+xml">
 <!-- ?v= : à changer à chaque mise en ligne, sinon Chrome peut resservir l'ancienne version (cache de 10 min) -->
-<link rel="stylesheet" href="style.css?v=20261211-6">
+<link rel="stylesheet" href="style.css?v=20261211-7">
 </head>
 <body>
 <header class="barre-outils">
@@ -29,6 +29,7 @@
       </select>
     </label>
     <div class="vumetre" title="Niveau du micro"><div id="vu-0"></div><div id="vu-1"></div></div>
+    <span id="crete" class="crete" title="Crête des 3 dernières secondes sur l'entrée choisie, en dBFS : vise environ −10 sur les mots les plus forts, jamais 0">— dB</span>
   </div>
   <div class="groupe">
     <label>Tempo <output id="valeur-tempo">175</output> mots/min
@@ -119,11 +120,11 @@
 </dialog>
 
 <div id="toast" class="toast"></div>
-<script src="js/analyse.js?v=20261211-6"></script>
-<script src="js/alignement.js?v=20261211-6"></script>
-<script src="js/moteur.js?v=20261211-6"></script>
-<script src="js/projet.js?v=20261211-6"></script>
-<script src="js/ia.js?v=20261211-6"></script>
-<script src="app.js?v=20261211-6"></script>
+<script src="js/analyse.js?v=20261211-7"></script>
+<script src="js/alignement.js?v=20261211-7"></script>
+<script src="js/moteur.js?v=20261211-7"></script>
+<script src="js/projet.js?v=20261211-7"></script>
+<script src="js/ia.js?v=20261211-7"></script>
+<script src="app.js?v=20261211-7"></script>
 </body>
 </html>
