@@ -9,9 +9,10 @@ const ATTENTE_MAX = 1.2;    // avance maximale du texte quand « le texte m'atte
 const TOLERANCE = 0.6;      // écart toléré (s) avant « trop vite » / « trop lent »
 const DECOMPTE = 3;         // secondes de décompte avant le premier mot
 const FENETRE_DEBIT = 15;   // secondes prises en compte pour mesurer ton tempo
-const SUIVI_SEUIL = 0.35;   // avance (s) à partir de laquelle la bande accélère pour te suivre
+const SUIVI_SEUIL = 0.25;   // avance (s) à partir de laquelle la bande accélère en plus pour te rattraper
 const SUIVI_GAIN = 0.8;     // accélération par seconde d'avance
 const SUIVI_MAX = 1.6;      // la bande ne va jamais plus de 1,6 fois plus vite que son tempo
+const RYTHME_MIN = 0.85, RYTHME_MAX = 1.35;   // pendant la prise, la bande apprend ton tempo dans ces limites
 const TEMPO_MIN = 110, TEMPO_MAX = 240;
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,7 @@ const etat = {
   attendre: true,
   suivre: localStorage.getItem("suivre") !== "0",   // la bande accélère si tu lis plus vite qu'elle
   vitesse: 1, tempos: [], dernierEchantillon: 0,
+  rythme: 1,             // vitesse de croisière apprise pendant la prise : ton tempo / tempo de la bande
   trace: [], derniereTrace: 0,   // état de la bande toutes les 0,5 s, rangé dans le bilan (diagnostic)
   court: false,          // la bande défile (prise ou répétition en cours)
   horloge: 0,            // temps cible courant sur la bande (s)
@@ -67,11 +69,16 @@ function mediane(valeurs) {
   const v = [...valeurs].sort((a, b) => a - b);
   return v[v.length >> 1];
 }
-// Si tu lis plus vite que la bande, elle accélère pour te rattraper, sans jamais dépasser SUIVI_MAX.
+// La bande roule à ton tempo (appris pendant la prise). Si tu prends de l'avance, elle accélère pour te rattraper,
+// sans jamais dépasser SUIVI_MAX ; si elle te devance, elle freine en douceur au lieu de buter sur « le texte t'attend ».
+// Avant, elle restait derrière toi et tu attendais le mot suivant en plein milieu de ta phrase.
 function vitesseBande() {
   if (!etat.suivre || etat.horloge < etat.jetons[etat.debut].debut) return 1;
-  const avance = etat.ecartLisse - SUIVI_SEUIL;
-  return avance > 0 ? 1 + Math.min(SUIVI_MAX - 1, avance * SUIVI_GAIN) : 1;
+  const e = etat.ecartLisse;
+  let v = etat.rythme;
+  if (e > SUIVI_SEUIL) v += (e - SUIVI_SEUIL) * SUIVI_GAIN;
+  else if (e < -SUIVI_SEUIL) v += (e + SUIVI_SEUIL) * SUIVI_GAIN;
+  return Math.max(0.5, Math.min(SUIVI_MAX, v));
 }
 function tempsLecteur() {
   const J = etat.jetons;
@@ -244,8 +251,9 @@ function construireBande() {
     const j = etat.jetons[Math.min(r.avant, etat.jetons.length - 1)];
     if (!j) continue;
     const d = document.createElement("div");
-    d.className = "marque-montage";
-    d.textContent = `${r.type} · ${r.valeur}`;
+    const ton = r.type === "TON";   // indication de jeu pour toi, toujours visible ; les autres sont pour le montage
+    d.className = ton ? "marque-ton" : "marque-montage";
+    d.textContent = ton ? r.valeur : `${r.type} · ${r.valeur}`;
     d.style.left = `${j.debut * PPS}px`;
     frag.appendChild(d);
   }
@@ -332,6 +340,7 @@ function positionLecteur(jeton, retour, ferme, cible) {
   if (retour) {
     etat.horloge = Math.min(etat.horloge, tempsLecteur());
     etat.ecartLisse = 0;
+    etat.historique = [];
     toast("Reprise détectée : je repars de là");
   }
   etat.historique.push([performance.now() / 1000, nouveau]);
@@ -428,6 +437,7 @@ function reprise(jetonForce) {
   etat.lecteur = cible;
   etat.horloge = J[cible].debut - 1.5;
   etat.ecartLisse = 0;
+  etat.historique = [];   // ton tempo se remesure après la reprise (le retour en arrière le fausserait)
   marquerDits(cible);
   majPhrase(true);
 }
@@ -460,6 +470,9 @@ function majPhrase(forcer = false) {
     }
     const suivante = etat.phrases[ph.i + 1];
     $("phrase-suivante").textContent = suivante ? suivante.texte : "Fin du script.";
+    const ton = etat.reperes.filter((r) => r.type === "TON" && r.avant <= ph.fin).pop();
+    $("ton-courant").hidden = !ton;
+    $("ton-courant").textContent = ton ? ton.valeur : "";
     const chap = etat.chapitres[ph.chapitre];
     $("chapitre-courant").textContent = chap ? chap.titre : "—";
     document.querySelectorAll(".sommaire .ph.active").forEach((e) => e.classList.remove("active"));
@@ -484,7 +497,7 @@ async function demarrer() {
   etat.lecteur = etat.debut;
   etat.ecartLisse = 0;
   etat.historique = [];
-  etat.tempos = []; etat.dernierEchantillon = 0; etat.vitesse = 1;
+  etat.tempos = []; etat.dernierEchantillon = 0; etat.vitesse = 1; etat.rythme = 1;
   etat.trace = []; etat.derniereTrace = 0;
   $("adopter").hidden = true;
   $("debit").textContent = "Ton tempo : —";
@@ -719,7 +732,12 @@ function majTempo(dt) {
       // Ton tempo, dans la même unité que le réglage : la vitesse à laquelle tu avances dans le plan de la bande.
       const tempoReel = etat.tempo * (debutJeton(j1) - debutJeton(j0)) / (t1 - t0);
       $("debit").textContent = `Ton tempo : ${Math.round(tempoReel)} (bande ${etat.tempo})`;
-      if (maintenant - etat.dernierEchantillon >= 1) { etat.dernierEchantillon = maintenant; etat.tempos.push(tempoReel); }
+      if (maintenant - etat.dernierEchantillon >= 1) {
+        etat.dernierEchantillon = maintenant;
+        etat.tempos.push(tempoReel);
+        const cible = Math.min(RYTHME_MAX, Math.max(RYTHME_MIN, tempoReel / etat.tempo));
+        if (etat.suivre) etat.rythme += (cible - etat.rythme) * 0.35;
+      }
     }
   }
 }

@@ -63,6 +63,8 @@ main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px
 .marque-montage { position: absolute; top: 132px; white-space: nowrap; font: 12px "Segoe UI"; color: #6b5f45;
   background: #e5dfcf; border-radius: 3px; padding: 1px 5px; display: none; }
 .montrer-montage .marque-montage { display: block; }
+.marque-ton { position: absolute; top: 132px; white-space: nowrap; font: italic 600 13px "Segoe UI"; color: #7a4f00;
+  background: #f1e2b8; border-radius: 3px; padding: 1px 6px; }
 .barre-synchro { position: absolute; top: 0; bottom: 0; left: 28%; width: 3px; background: #e5534b;
   box-shadow: 0 0 8px rgba(229, 83, 75, .7); }
 .decompte { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -85,6 +87,8 @@ main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px
 
 .lecture { background: var(--panneau); border: 1px solid var(--bord); border-radius: 8px; padding: 14px 18px;
   min-height: 150px; }
+.ton-courant { margin: 0 0 6px; font-size: 17px; font-style: italic; color: #e3b341; }
+.ton-courant::before { content: "Ton : "; font-style: normal; font-weight: 600; color: var(--doux); }
 .phrase-courante { font-size: 28px; line-height: 1.35; margin: 0 0 10px; }
 .phrase-courante .dit { color: var(--doux); }
 .phrase-courante .courant { color: var(--accent); text-decoration: underline; }

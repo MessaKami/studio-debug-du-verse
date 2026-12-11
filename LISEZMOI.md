@@ -44,7 +44,10 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
 | `+` `−` | Tempo |
 
 - Si tu ralentis, le texte t'attend. L'indicateur et la jauge te disent si tu vas trop vite ou trop lentement.
-- **La bande te suit** : si tu lis plus vite qu'elle, elle accélère (jusqu'à 1,6 fois son tempo) et l'indicateur
+- **Le ton** : une balise `[TON: posé, souriant]` dans le script s'affiche au-dessus de la phrase (et sur la bande),
+  jusqu'à la balise suivante. Elle dit comment jouer le passage.
+- **La bande te suit** : pendant la prise, elle apprend ton tempo et roule à ta vitesse (entre 0,85 et 1,35 fois son
+  réglage). Si tu prends de l'avance, elle accélère encore pour te rattraper (jusqu'à 1,6 fois son tempo) et l'indicateur
   passe au bleu. Décoche « La bande me suit » pour un défilement fixe.
 - **Ton tempo** s'affiche pendant la prise, dans la même unité que le réglage. À la fin, si tu lisais à un autre
   tempo que la bande, le bouton **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
@@ -133,6 +136,8 @@ Les deux lisent les mêmes scripts et écrivent des prises au même format.
 - Le vrai micro a été essayé dans Chrome le 11/12 (99 % du texte suivi). Un vrai LLM reste à essayer.
 - Chrome n'envoie souvent qu'un résultat « final » par paragraphe. Le studio suit donc aussi l'hypothèse en cours ;
   une relecture spontanée (sans `R`) peut n'être repérée qu'à la fin du paragraphe.
+- La prise est le rush complet : tes reprises y restent, avec le bruit de la touche `R`. C'est le montage
+  (`prompteur/exporter_montage.py`) qui garde la dernière lecture de chaque phrase et retire les clics.
 - Si la reconnaissance entend mal les un ou deux derniers mots d'une phrase, la phrase compte quand même comme dite :
   le texte n'attend plus un mot qu'elle n'entendra jamais.
 - Après une prise, le studio signale si le son a saturé (échantillons au maximum numérique) : baisse alors le gain
