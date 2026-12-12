@@ -278,7 +278,9 @@ function construireBande() {
   }
   const pastilles = pastillesBande();
   for (const liste of pastilles.values()) for (const p of liste) {
-    if (!etat.voix) p.el.classList.add("sous");   // bande rythmo : sous les mots, sans décaler le texte
+    // Jamais dans la ligne de texte : la bande devrait parcourir leur largeur, et elle accélérait pour la franchir
+    // comme si tu la lisais. Au-dessus des mots quand le texte suit ta voix, dessous sur la bande rythmo.
+    p.el.classList.add(etat.voix ? "dessus" : "sous");
     piste.appendChild(p.el);
   }
   const largeurs = etat.spans.map((sp) => sp.offsetWidth || 1);
@@ -292,8 +294,9 @@ function construireBande() {
     let x = 0;
     etat.xs = J.map((j, i) => {
       blocs[i] = x;
-      for (const p of pastilles.get(i) || []) { p.el.style.left = `${x}px`; x += largeurPastille.get(p.el) + taille * 0.3; }
       const ici = x;
+      let px = ici;   // au-dessus du mot où elles s'appliquent : l'annonce au-dessus du début de la phrase
+      for (const p of pastilles.get(i) || []) { p.el.style.left = `${px}px`; px += largeurPastille.get(p.el) + 8; }
       x += largeurs[i] + taille * 0.3 + (j.pause >= 0.35 ? taille * (0.6 + Math.min(j.pause, 1.5)) : 0);
       return ici;
     });

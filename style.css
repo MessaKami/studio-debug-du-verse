@@ -69,6 +69,7 @@ main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px
 .annonce { background: #f3d58f; color: #5c3b00; }
 .jeu { background: #ddd6f6; color: #3c3489; }
 .annonce.sous, .jeu.sous { top: 130px; font-size: 13px; padding: 2px 6px; border-radius: 3px; }
+.annonce.dessus, .jeu.dessus { top: 27px; font-size: 16px; padding: 3px 8px; border-radius: 4px; }
 .barre-synchro { position: absolute; top: 0; bottom: 0; left: 28%; width: 3px; background: #e5534b;
   box-shadow: 0 0 8px rgba(229, 83, 75, .7); }
 .decompte { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -180,6 +181,7 @@ dialog select { max-width: none; }
 .cabine .mot { top: 88px; font-size: 62px; }
 .cabine .annonce, .cabine .jeu { top: 99px; font-size: 30px; }
 .cabine .annonce.sous, .cabine .jeu.sous { top: 182px; font-size: 16px; }
+.cabine .annonce.dessus, .cabine .jeu.dessus { top: 34px; font-size: 22px; }
 .cabine .phrase-courante { font-size: 36px; }
 
 /* Petits écrans (portable, tablette) : le panneau passe sous la scène. */

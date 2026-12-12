@@ -193,23 +193,9 @@
   function analyser(texte) {
     const c = new Constructeur();
     texte = texte.replace(/\r\n/g, "\n").replace(RE_COMMENTAIRE, "");
-    for (const paragraphe of texte.split(/\n\s*\n/)) {
-      let lignes = [];
-      for (const ligne of paragraphe.split("\n")) {
-        const brute = ligne.trim();
-        if (brute.startsWith("## ") || brute.startsWith("### ")) {
-          c.mots(lignes.join(" ")); lignes = [];
-          c.chapitre(brute.replace(/^#+/, "").trim());
-        } else if (brute.startsWith("# ")) {
-          c.titre = c.titre || brute.slice(2).trim();
-        } else if (brute.startsWith(">")) {
-          c.mots(lignes.join(" ")); lignes = [];
-          c.reperes.push({ avant: c.jetons.length, type: "NOTE", valeur: brute.replace(/^[> ]+/, "").trim() });
-        } else if (brute !== "---" && brute !== "***") {
-          lignes.push(brute);
-        }
-      }
-      const bloc = lignes.join(" ");
+    // Texte et balises mêlés. Toujours passer par ici : avant, les lignes suivies d'une note « > » ou d'un titre
+    // sautaient la lecture des balises, et « [TON: …] » s'affichait comme du texte à dire (script v5, 12/12).
+    const lire = (bloc) => {
       let pos = 0;
       for (const m of bloc.matchAll(RE_BALISE())) {
         c.mots(bloc.slice(pos, m.index));
@@ -217,6 +203,24 @@
         pos = m.index + m[0].length;
       }
       c.mots(bloc.slice(pos));
+    };
+    for (const paragraphe of texte.split(/\n\s*\n/)) {
+      let lignes = [];
+      for (const ligne of paragraphe.split("\n")) {
+        const brute = ligne.trim();
+        if (brute.startsWith("## ") || brute.startsWith("### ")) {
+          lire(lignes.join(" ")); lignes = [];
+          c.chapitre(brute.replace(/^#+/, "").trim());
+        } else if (brute.startsWith("# ")) {
+          c.titre = c.titre || brute.slice(2).trim();
+        } else if (brute.startsWith(">")) {
+          lire(lignes.join(" ")); lignes = [];
+          c.reperes.push({ avant: c.jetons.length, type: "NOTE", valeur: brute.replace(/^[> ]+/, "").trim() });
+        } else if (brute !== "---" && brute !== "***") {
+          lignes.push(brute);
+        }
+      }
+      lire(lignes.join(" "));
       c.finParagraphe();
     }
     c.fermerPhrase();
