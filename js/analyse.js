@@ -17,7 +17,7 @@
   const PAUSES_PONCTUATION = { ",": 0.22, ";": 0.35, ":": 0.35, ".": 0.55, "!": 0.55, "?": 0.55, "…": 0.6 };
   const PAUSE_COURTE = 0.4, PAUSE_LONGUE = 0.9, PAUSE_PARAGRAPHE = 0.8, PAUSE_CHAPITRE = 1.4;
   const FIN_DE_PHRASE = [".", "!", "?", "…"];
-  const TEMPOS_NOMMES = { "lent": 0.88, "tres lent": 0.78, "rapide": 1.1, "normal": 1.0 };
+  const TEMPOS_NOMMES = { "lent": 0.88, "tres lent": 0.78, "rapide": 1.1, "vite": 1.1, "tres vite": 1.2, "normal": 1.0 };
   const LETTRES_EPELEES = { w: 3, y: 2 };
 
   const sansAccents = (t) => t.normalize("NFD").replace(/\p{Mn}/gu, "");
@@ -173,7 +173,10 @@
     balise(nom, valeur) {
       nom = sansAccents(nom.toUpperCase()); valeur = valeur.trim();
       if (nom === "CHAPITRE") this.chapitre(valeur);
-      else if (nom === "TEMPO") this.tempo = facteurTempo(valeur, this.tempo);
+      else if (nom === "TEMPO") {   // change le tempo de la bande rythmo, et s'annonce comme le ton
+        this.tempo = facteurTempo(valeur, this.tempo);
+        this.reperes.push({ avant: this.jetons.length, type: nom, valeur });
+      }
       else if (nom === "PAUSE") { const v = parseFloat(valeur.replace(",", ".")); this.ajouterPause(isNaN(v) ? PAUSE_LONGUE : v); }
       else this.reperes.push({ avant: this.jetons.length, type: nom, valeur });
     }

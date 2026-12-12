@@ -238,6 +238,31 @@ function calculerPlan() {
     `${lus.length} mots · durée estimée ${formatDuree(t)} à ${etat.tempo} mots/min · ${etat.phrases.length} phrases`;
 }
 
+// Indications de jeu (pas à lire, le suivi les ignore) : [TON: …] et [TEMPO: …] s'annoncent avant la phrase,
+// [JEU: soupir] se place dans la phrase, à l'endroit du geste.
+const ANNONCES = new Set(["TON", "TEMPO"]);
+function texteAnnonce(r) { return r.type === "TEMPO" ? `tempo ${r.valeur}` : r.valeur; }
+function annoncesAvant(jeton) {
+  return etat.reperes.filter((r) => ANNONCES.has(r.type) && r.avant === jeton)
+    .sort((x, y) => (x.type === "TON" ? 0 : 1) - (y.type === "TON" ? 0 : 1)).map(texteAnnonce);   // le ton d'abord
+}
+function pastillesBande() {
+  const J = etat.jetons, res = new Map();   // jeton → [{ el, annonce }]
+  const ajouter = (k, classe, texte, annonce) => {
+    const el = document.createElement("div");
+    el.className = classe;
+    el.textContent = texte;
+    if (!res.has(k)) res.set(k, []);
+    res.get(k)[annonce ? "unshift" : "push"]({ el, annonce });
+  };
+  for (let k = 0; k < J.length; k++) {
+    const a = annoncesAvant(k);
+    if (a.length) ajouter(k, "annonce", a.join(" · "), true);
+  }
+  for (const r of etat.reperes) if (r.type === "JEU" && r.avant < J.length) ajouter(r.avant, "jeu", r.valeur, false);
+  return res;
+}
+
 function construireBande() {
   const piste = $("piste");
   piste.innerHTML = "";
@@ -250,7 +275,14 @@ function construireBande() {
     piste.appendChild(sp);
     etat.spans.push(sp);
   }
+  const pastilles = pastillesBande();
+  for (const liste of pastilles.values()) for (const p of liste) {
+    if (!etat.voix) p.el.classList.add("sous");   // bande rythmo : sous les mots, sans décaler le texte
+    piste.appendChild(p.el);
+  }
   const largeurs = etat.spans.map((sp) => sp.offsetWidth || 1);
+  const largeurPastille = new Map([...pastilles.values()].flat().map((p) => [p.el, p.el.offsetWidth]));
+  const blocs = [];   // début de ce qui précède chaque mot (ses pastilles), pour finir les pointillés avant
   if (etat.voix) {
     // Le texte suit ta voix : la bande n'a pas à montrer la durée des mots. Texte normal, espaces réguliers ;
     // un blanc ne marque qu'une vraie pause (fin de phrase, / ou //), avec des pointillés. Avant, « 890 » (5 syllabes
@@ -258,6 +290,8 @@ function construireBande() {
     const taille = parseFloat(getComputedStyle(etat.spans[0] || piste).fontSize) || 46;
     let x = 0;
     etat.xs = J.map((j, i) => {
+      blocs[i] = x;
+      for (const p of pastilles.get(i) || []) { p.el.style.left = `${x}px`; x += largeurPastille.get(p.el) + taille * 0.3; }
       const ici = x;
       x += largeurs[i] + taille * 0.3 + (j.pause >= 0.35 ? taille * (0.6 + Math.min(j.pause, 1.5)) : 0);
       return ici;
@@ -267,6 +301,10 @@ function construireBande() {
     // Bande rythmo : la largeur de chaque mot correspond à sa durée.
     etat.xs = J.map((j) => j.debut * PPS);
     etat.xFin = etat.duree * PPS;
+    J.forEach((j, i) => { blocs[i] = etat.xs[i]; });
+    for (const [k, liste] of pastilles) {   // l'annonce finit juste avant la phrase, le geste commence au mot
+      for (const p of liste) p.el.style.left = `${p.annonce ? etat.xs[k] - largeurPastille.get(p.el) - 10 : etat.xs[k]}px`;
+    }
     etat.spans.forEach((sp, i) => {
       const echelle = Math.min(1.6, Math.max(0.5, (J[i].duree * PPS - 12) / largeurs[i]));   // 12 px d'air entre deux mots
       sp.style.transform = `scaleX(${echelle.toFixed(3)})`;
@@ -277,7 +315,7 @@ function construireBande() {
     etat.spans[i].style.left = `${etat.xs[i]}px`;
     if (j.pause < 0.35) return;
     const fin = etat.xs[i] + (etat.voix ? largeurs[i] : j.duree * PPS);
-    const suivant = i + 1 < J.length ? etat.xs[i + 1] : etat.xFin;
+    const suivant = i + 1 < J.length ? blocs[i + 1] : etat.xFin;
     const p = document.createElement("div");
     p.className = "pause" + (j.pause >= 0.8 ? " longue" : "");
     p.style.left = `${fin + 8}px`;
@@ -288,19 +326,19 @@ function construireBande() {
     if (!J[c.debut]) continue;
     const d = document.createElement("div");
     d.className = "marque-chapitre";
-    d.style.left = `${etat.xs[c.debut] - 14}px`;
+    d.style.left = `${blocs[c.debut] - 14}px`;
     const span = document.createElement("span");
     span.textContent = c.titre;
     d.appendChild(span);
     frag.appendChild(d);
   }
-  for (const r of etat.reperes) {
+  for (const r of etat.reperes) {   // repères de montage (B-roll, écran…), montrés si tu coches « Repères de montage »
+    if (ANNONCES.has(r.type) || r.type === "JEU") continue;
     const k = Math.min(r.avant, J.length - 1);
     if (!J[k]) continue;
     const d = document.createElement("div");
-    const ton = r.type === "TON";   // indication de jeu pour toi, toujours visible ; les autres sont pour le montage
-    d.className = ton ? "marque-ton" : "marque-montage";
-    d.textContent = ton ? r.valeur : `${r.type} · ${r.valeur}`;
+    d.className = "marque-montage";
+    d.textContent = `${r.type} · ${r.valeur}`;
     d.style.left = `${etat.xs[k]}px`;
     frag.appendChild(d);
   }
@@ -509,7 +547,15 @@ function majPhrase(forcer = false) {
     const p = $("phrase-courante");
     p.innerHTML = "";
     etat.spansPhrase = [];
+    const gestes = etat.reperes.filter((r) => r.type === "JEU");
     for (let i = ph.debut; i <= ph.fin; i++) {
+      for (const g of gestes) {
+        if (g.avant !== i) continue;
+        const m = document.createElement("span");
+        m.className = "jeu-mini";
+        m.textContent = g.valeur;
+        p.appendChild(m);
+      }
       const sp = document.createElement("span");
       sp.textContent = J[i].t + " ";
       if (J[i].e) sp.className = "appui";
@@ -518,6 +564,9 @@ function majPhrase(forcer = false) {
     }
     const suivante = etat.phrases[ph.i + 1];
     $("phrase-suivante").textContent = suivante ? suivante.texte : "Fin du script.";
+    const annonce = suivante ? annoncesAvant(suivante.debut) : [];   // pour changer de ton avant de commencer la phrase
+    $("annonce-suivante").hidden = !annonce.length;
+    $("annonce-suivante").textContent = annonce.join(" · ");
     const ton = etat.reperes.filter((r) => r.type === "TON" && r.avant <= ph.fin).pop();
     $("ton-courant").hidden = !ton;
     $("ton-courant").textContent = ton ? ton.valeur : "";

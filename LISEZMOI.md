@@ -62,8 +62,12 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
     passe au bleu. Décoche « La bande me suit » pour un défilement fixe ;
   - **ton tempo** s'affiche pendant la prise. À la fin, si tu lisais à un autre tempo que la bande, le bouton
     **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
-- **Le ton** : une balise `[TON: posé, souriant]` dans le script s'affiche au-dessus de la phrase (et sur la bande),
-  jusqu'à la balise suivante. Elle dit comment jouer le passage.
+- **Le ton, le tempo et les gestes** s'annoncent à l'avance, dans des pastilles que tu ne lis pas (le suivi les ignore) :
+  - `[TON: sérieux, tu ralentis]` et `[TEMPO: lent]` (ou `vite`, `rapide`, `très lent`, `normal`, `-10%`) : pastille
+    ambre sur la bande, juste avant la phrase, et « Phrase suivante : … » sous la phrase en cours, pour changer de ton
+    avant de commencer. Le ton reste affiché au-dessus de la phrase jusqu'à la balise suivante ;
+  - `[JEU: soupir]` au milieu d'une phrase : pastille violette à l'endroit du geste, sur la bande et dans la phrase ;
+  - si tu t'arrêtes pour lire une annonce, l'export de montage ramène ce blanc à 0,5 s.
 - **Phrases ratées** : avec « Retirer les phrases ratées (R) » coché (par défaut), chaque lecture abandonnée avec `R`
   est retirée du WAV à la fin de la prise, avec le clic de la touche. On coupe dans la pause avant la phrase ratée
   et juste avant ta relecture : il reste une pause naturelle d'environ 0,4 s. Si tu avais enchaîné la phrase ratée

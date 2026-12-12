@@ -19,4 +19,6 @@ Pour les passages techniques, le script peut demander un débit plus lent. / Par
 [TEMPO: normal]
 
 [CHAPITRE: Conclusion]
+[TON: énergique, tu conclus]
+Les indications comme ce ton s'annoncent avant la phrase, et un geste s'affiche [JEU: sourire] là où il tombe : rien de tout ça ne se lit.
 Et si tu rates une phrase, tu appuies sur R, et tu la reprends. // Allez, on y va !
