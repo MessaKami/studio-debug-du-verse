@@ -13,6 +13,9 @@ const SUIVI_SEUIL = 0.25;   // avance (s) à partir de laquelle la bande accél�
 const SUIVI_GAIN = 0.8;     // accélération par seconde d'avance
 const SUIVI_MAX = 1.6;      // la bande ne va jamais plus de 1,6 fois plus vite que son tempo
 const RYTHME_MIN = 0.85, RYTHME_MAX = 1.35;   // pendant la prise, la bande apprend ton tempo dans ces limites
+// Mode « le texte suit ma voix » (comme les prompteurs à suivi vocal) : pas de tempo imposé, le texte avance
+// quand tu parles et s'arrête quand tu t'arrêtes. La barre se tient juste après le dernier mot reconnu.
+const VOIX_AVANCE = 0.35, VOIX_GAIN = 2.5, VOIX_MAX = 3;
 const TEMPO_MIN = 110, TEMPO_MAX = 240;
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +25,7 @@ const etat = {
   tempo: Number(localStorage.getItem("tempo") || 175),
   attendre: true,
   suivre: localStorage.getItem("suivre") !== "0",   // la bande accélère si tu lis plus vite qu'elle
+  voix: localStorage.getItem("voix") !== "0",       // le texte suit ta voix, sans tempo (par défaut depuis le 12/12)
   vitesse: 1, tempos: [], dernierEchantillon: 0,
   rythme: 1,             // vitesse de croisière apprise pendant la prise : ton tempo / tempo de la bande
   trace: [], derniereTrace: 0,   // état de la bande toutes les 0,5 s, rangé dans le bilan (diagnostic)
@@ -31,6 +35,7 @@ const etat = {
   lecteur: 0,            // prochain jeton à dire, d'après la reconnaissance
   ecartLisse: 0, attente: false,
   historique: [], debutReel: 0,
+  derniereReprise: null, // phrase recommencée avec R, tant que tu ne l'as pas finie
   spans: [], phraseAffichee: -1, spansPhrase: [],
   suivi: null,           // phrases dites pendant la prise (pour le réalisateur IA)
   dernierePrise: null,
@@ -73,7 +78,9 @@ function mediane(valeurs) {
 // sans jamais dépasser SUIVI_MAX ; si elle te devance, elle freine en douceur au lieu de buter sur « le texte t'attend ».
 // Avant, elle restait derrière toi et tu attendais le mot suivant en plein milieu de ta phrase.
 function vitesseBande() {
-  if (!etat.suivre || etat.horloge < etat.jetons[etat.debut].debut) return 1;
+  if (etat.horloge < etat.jetons[etat.debut].debut) return 1;   // décompte
+  if (etat.voix) return Math.max(0, Math.min(VOIX_MAX, (tempsLecteur() + VOIX_AVANCE - etat.horloge) * VOIX_GAIN));
+  if (!etat.suivre) return 1;
   const e = etat.ecartLisse;
   let v = etat.rythme;
   if (e > SUIVI_SEUIL) v += (e - SUIVI_SEUIL) * SUIVI_GAIN;
@@ -330,6 +337,7 @@ function positionLecteur(jeton, retour, ferme, cible) {
   suivrePhrases(nouveau, retour, ferme, cible);
   if (nouveau === ancien && !retour) return;
   etat.lecteur = nouveau;
+  if (etat.derniereReprise != null && nouveau > etat.phrases[J[etat.derniereReprise].s].fin + 1) etat.derniereReprise = null;
   if (nouveau > ancien) {
     for (let i = ancien; i < nouveau; i++) etat.spans[i] && etat.spans[i].classList.add("dit");
   } else {
@@ -428,11 +436,17 @@ function reprise(jetonForce) {
   let cible = jetonForce;
   if (cible == null) {
     const idx = Math.min(etat.lecteur, J.length - 1);
-    let ph = etat.phrases[J[idx].s];
-    if (ph && idx - ph.debut < 2 && ph.i > 0) ph = etat.phrases[ph.i - 1];
-    cible = ph ? ph.debut : idx;
+    const derniere = etat.derniereReprise;
+    if (etat.court && derniere != null && idx <= etat.phrases[J[derniere].s].fin) {
+      cible = derniere;   // R encore sur la même phrase : on la recommence, on ne recule pas d'une phrase
+    } else {
+      let ph = etat.phrases[J[idx].s];
+      if (ph && idx - ph.debut < 2 && ph.i > 0) ph = etat.phrases[ph.i - 1];   // phrase tout juste finie
+      cible = ph ? ph.debut : idx;
+    }
   }
   if (!etat.court) { placer(cible); return; }
+  etat.derniereReprise = cible;
   moteur.reprise(cible);
   etat.lecteur = cible;
   etat.horloge = J[cible].debut - 1.5;
@@ -494,6 +508,7 @@ async function demarrer() {
   }
   moteur.demo = demo ? new MoteurStudio.Demo() : null;
   etat.court = true;
+  etat.derniereReprise = null;
   etat.lecteur = etat.debut;
   etat.ecartLisse = 0;
   etat.historique = [];
@@ -513,7 +528,7 @@ async function demarrer() {
   b.innerHTML = "■ Arrêter <kbd>Espace</kbd>";
   try {
     await moteur.demarrer({ script: { jetons: etat.jetons, phrases: etat.phrases }, chemin: etat.chemin,
-      debut: etat.debut, tempo: etat.tempo, enregistrer: $("enregistrer").checked && !demo });
+      debut: etat.debut, tempo: etat.tempo, enregistrer: $("enregistrer").checked && !demo, couper: $("couper").checked });
   } catch (e) {
     toast(e.message, true);
     moteur.arreter();
@@ -542,11 +557,13 @@ async function arreter() {
   etat.dernierePrise = { nom: res.nom, bilan: res.bilan, suivi, entree: etat.entree, titre: etat.titre };
   colorerSommaire(res.bilan, suivi);
   const infoTempo = tempoPrise ? ` · ton tempo : ${Math.round(tempoPrise)}` : "";
+  const coupes = res.bilan.coupes_reprises || [];
+  const infoCoupes = coupes.length ? ` · ${coupes.length} lecture(s) ratée(s) retirée(s) (${Math.round(res.bilan.duree_brute - res.bilan.duree)} s)` : "";
   const sat = res.bilan.saturations;
   const infoSat = sat ? ` · ⚠ le son a saturé ${sat} fois (crête ${res.bilan.crete_dbfs} dBFS) : baisse le gain de sortie du préampli` : "";
-  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}${infoSat}`, !!sat);
+  if (ou) toast(`Prise enregistrée : ${ou} · ${formatDuree(res.bilan.duree)} · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}${infoCoupes}${infoSat}`, !!sat);
   else toast(`${$("demo").checked ? "Démo" : "Répétition"} terminée · ${res.bilan.couverture_pct} % du texte suivi${infoTempo}`);
-  if (tempoPrise && Math.abs(tempoPrise - etat.tempo) >= 8) proposerTempo(tempoPrise);
+  if (tempoPrise && !etat.voix && Math.abs(tempoPrise - etat.tempo) >= 8) proposerTempo(tempoPrise);
   afficherPrises(await Projet.listerPrises(etat.entree));
   if (IA.actif() && $("ia-debrief-auto").checked && suivi && suivi.stats.length >= 2) lancerDebrief();
 }
@@ -708,15 +725,21 @@ function majTempo(dt) {
   const ecart = tempsLecteur() - (etat.horloge - LATENCE);   // > 0 : tu es en avance
   etat.ecartLisse += (ecart - etat.ecartLisse) * Math.min(1, dt * 2.5);
   const e = etat.ecartLisse;
-  if (etat.attente) definirEtat("attention", "Le texte t'attend");
+  if (etat.voix) {   // aucun jugement sur ta vitesse : prends le temps qu'il faut
+    definirEtat(etat.vitesse < 0.05 ? "neutre" : "ok", etat.vitesse < 0.05 ? "Je t'attends" : "Je te suis");
+    $("curseur-jauge").style.left = "50%";
+    $("curseur-jauge").style.background = "var(--ok)";
+  } else if (etat.attente) definirEtat("attention", "Le texte t'attend");
   else if (etat.vitesse > 1.05) definirEtat("suit", "La bande te suit");
   else if (Math.abs(e) <= TOLERANCE) definirEtat("ok", "Dans le tempo");
   else if (e > 0) definirEtat(e > 2 ? "alerte" : "attention", `Trop vite (+${e.toFixed(1)} s)`);
   else definirEtat(e < -2 ? "alerte" : "attention", `Trop lent (${e.toFixed(1)} s)`);
-  const pos = 50 + Math.max(-3, Math.min(3, e)) / 3 * 46;
-  const curseur = $("curseur-jauge");
-  curseur.style.left = `${pos}%`;
-  curseur.style.background = Math.abs(e) <= TOLERANCE ? "var(--ok)" : (Math.abs(e) > 2 ? "var(--alerte)" : "var(--attention)");
+  if (!etat.voix) {
+    const pos = 50 + Math.max(-3, Math.min(3, e)) / 3 * 46;
+    const curseur = $("curseur-jauge");
+    curseur.style.left = `${pos}%`;
+    curseur.style.background = Math.abs(e) <= TOLERANCE ? "var(--ok)" : (Math.abs(e) > 2 ? "var(--alerte)" : "var(--attention)");
+  }
 
   const maintenant = performance.now() / 1000;
   if (maintenant - etat.derniereTrace >= 0.5) {   // [t, horloge, jeton lu, vitesse, attente]
@@ -763,11 +786,13 @@ function image(maintenant) {
   const dt = Math.max(0, (maintenant - derniereImage) / 1000);
   derniereImage = maintenant;
   if (etat.court && etat.jetons.length) {
-    etat.vitesse = vitesseBande();
+    // Suivi de la voix : Chrome envoie les mots par paquets, on lisse la vitesse pour que le texte glisse.
+    const v = vitesseBande();
+    etat.vitesse = etat.voix && etat.horloge >= etat.jetons[etat.debut].debut ? etat.vitesse + (v - etat.vitesse) * Math.min(1, dt * 5) : v;
     etat.horloge += dt * etat.vitesse;
     etat.attente = false;
     const debutT = etat.jetons[etat.debut].debut;
-    if (etat.attendre && etat.horloge > debutT) {
+    if (etat.attendre && !etat.voix && etat.horloge > debutT) {
       const limite = tempsLecteur() + ATTENTE_MAX;
       if (etat.horloge > limite) { etat.horloge = limite; etat.attente = true; }
     }
@@ -816,6 +841,10 @@ function brancher() {
   $("attendre").onchange = (e) => { etat.attendre = e.target.checked; };
   $("suivre").checked = etat.suivre;
   $("suivre").onchange = (e) => { etat.suivre = e.target.checked; localStorage.setItem("suivre", e.target.checked ? "1" : "0"); e.target.blur(); };
+  $("voix").checked = etat.voix;
+  $("voix").onchange = (e) => { etat.voix = e.target.checked; localStorage.setItem("voix", e.target.checked ? "1" : "0"); majModeVoix(); e.target.blur(); };
+  $("couper").checked = localStorage.getItem("couper") !== "0";
+  $("couper").onchange = (e) => { localStorage.setItem("couper", e.target.checked ? "1" : "0"); e.target.blur(); };
   $("montage").onchange = (e) => $("bande").classList.toggle("montrer-montage", e.target.checked);
   $("demo").onchange = (e) => { localStorage.setItem("demo", e.target.checked ? "1" : ""); e.target.blur(); };
   $("demarrer").onclick = (e) => { e.currentTarget.blur(); etat.court ? arreter() : demarrer(); };
@@ -888,8 +917,15 @@ function brancher() {
   window.addEventListener("focus", () => { if (!etat.court) chargerListe().catch(() => {}); });
 }
 
+// En mode « le texte suit ma voix », les réglages de la bande rythmo ne servent pas : on les grise.
+function majModeVoix() {
+  for (const id of ["attendre", "suivre"]) { $(id).disabled = etat.voix; $(id).parentElement.classList.toggle("inactif", etat.voix); }
+  document.body.classList.toggle("mode-voix", etat.voix);
+}
+
 async function init() {
   brancher();
+  majModeVoix();
   $("attendre").checked = etat.attendre;
   $("demo").checked = localStorage.getItem("demo") === "1" || new URLSearchParams(location.search).has("demo");
   majNomIA();

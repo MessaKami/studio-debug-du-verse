@@ -28,7 +28,7 @@ Utilise **Chrome ou Edge**. Firefox et Safari n'ont ni la reconnaissance vocale 
    Ou **⤒ Importer** un seul script `.md` : le studio le garde dans le navigateur, même après un rechargement
    de la page. Les prises sont alors téléchargées.
 2. **🎙 Activer le micro** : accepte. Choisis ta Focusrite et l'entrée (1, 2 ou 1+2).
-3. Choisis `2026-12-alpha-5-0-ptu / script-v2.md`, règle le tempo, puis appuie sur **Espace**.
+3. Choisis le script de la vidéo (par exemple `2026-12-alpha-5-0-ptu / script-v4.md`), puis appuie sur **Espace**.
 
 Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul pour te montrer chaque fonction.
 
@@ -37,20 +37,31 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
 | Touche | Action |
 |---|---|
 | `Espace` | Démarrer / arrêter |
-| `R` | Reprendre la phrase (le suivi repart de son début) |
+| `R` | Reprendre la phrase : le suivi repart de son début, et la lecture ratée sera retirée de la prise |
 | `E` | Réécrire la phrase en cours avec l'IA |
 | `F` | Mode cabine : plein écran, seulement la bande et les phrases |
 | `←` `→` | Phrase précédente / suivante (à l'arrêt) |
 | `+` `−` | Tempo |
 
-- Si tu ralentis, le texte t'attend. L'indicateur et la jauge te disent si tu vas trop vite ou trop lentement.
+- **Le texte suit ta voix** (par défaut depuis le 12/12) : comme les prompteurs à suivi vocal (PromptSmart et
+  les autres), le texte avance quand tu parles et t'attend quand tu t'arrêtes. Aucun tempo imposé, aucune note
+  « trop vite » : prends le temps de lire la phrase avant de la dire, et fais tes pauses où tu veux.
+  Décoche « Le texte suit ma voix » pour revenir à la bande rythmo, qui défile à un tempo fixe :
+  - si tu ralentis, le texte t'attend ; l'indicateur et la jauge te disent si tu vas trop vite ou trop lentement ;
 - **Le ton** : une balise `[TON: posé, souriant]` dans le script s'affiche au-dessus de la phrase (et sur la bande),
   jusqu'à la balise suivante. Elle dit comment jouer le passage.
-- **La bande te suit** : pendant la prise, elle apprend ton tempo et roule à ta vitesse (entre 0,85 et 1,35 fois son
-  réglage). Si tu prends de l'avance, elle accélère encore pour te rattraper (jusqu'à 1,6 fois son tempo) et l'indicateur
-  passe au bleu. Décoche « La bande me suit » pour un défilement fixe.
-- **Ton tempo** s'affiche pendant la prise, dans la même unité que le réglage. À la fin, si tu lisais à un autre
-  tempo que la bande, le bouton **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
+  - **la bande te suit** : pendant la prise, elle apprend ton tempo et roule à ta vitesse (entre 0,85 et 1,35 fois son
+    réglage). Si tu prends de l'avance, elle accélère encore pour te rattraper (jusqu'à 1,6 fois son tempo) et l'indicateur
+    passe au bleu. Décoche « La bande me suit » pour un défilement fixe ;
+  - **ton tempo** s'affiche pendant la prise. À la fin, si tu lisais à un autre tempo que la bande, le bouton
+    **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
+- **Phrases ratées** : avec « Retirer les phrases ratées (R) » coché (par défaut), chaque lecture abandonnée avec `R`
+  est retirée du WAV à la fin de la prise, avec le clic de la touche. On coupe dans la pause avant la phrase ratée
+  et juste avant ta relecture : il reste une pause naturelle d'environ 0,4 s.
+  Appuyer plusieurs fois sur `R` recommence toujours la même phrase, et tout part.
+  Les morceaux retirés restent rangés dans le WAV : si une coupe a mangé un mot,
+  `prompteur\restaurer_prise.py <prise.wav>` reconstruit la prise brute à côté.
+  Les reprises faites sans `R` (tu recommences de toi-même) restent : le montage s'en charge.
 - La prise est enregistrée en WAV 24 bits dans `<vidéo>\prises\`, avec son JSON (même format que le prompteur Python).
   Sans dossier choisi, elle est téléchargée en un seul WAV : le bilan est rangé dedans.
 - Quand Claude réécrit le script, le studio le recharge tout seul.
@@ -136,8 +147,11 @@ Les deux lisent les mêmes scripts et écrivent des prises au même format.
 - Le vrai micro a été essayé dans Chrome le 11/12 (99 % du texte suivi). Un vrai LLM reste à essayer.
 - Chrome n'envoie souvent qu'un résultat « final » par paragraphe. Le studio suit donc aussi l'hypothèse en cours ;
   une relecture spontanée (sans `R`) peut n'être repérée qu'à la fin du paragraphe.
-- La prise est le rush complet : tes reprises y restent, avec le bruit de la touche `R`. C'est le montage
-  (`prompteur/exporter_montage.py`) qui garde la dernière lecture de chaque phrase et retire les clics.
+- Les reprises faites sans `R` restent dans la prise. C'est le montage (`prompteur/exporter_montage.py`) qui garde
+  la dernière lecture de chaque phrase et retire les clics.
+- Après un `R`, l'écoute de Chrome repart de zéro (avant, les mots de la phrase ratée arrivaient juste après le
+  retour en arrière, et le studio te croyait plus loin : phrase grisée, « trop vite »). Le tout premier mot
+  de la relecture peut donc être manqué : le suivi le rattrape au mot suivant.
 - Si la reconnaissance entend mal les un ou deux derniers mots d'une phrase, la phrase compte quand même comme dite :
   le texte n'attend plus un mot qu'elle n'entendra jamais.
 - Après une prise, le studio signale si le son a saturé (échantillons au maximum numérique) : baisse alors le gain
@@ -153,6 +167,8 @@ Pas de build, pas de dépendance :
 - `js/moteur.js` : micro, WAV, reconnaissance vocale, lecteur fantôme.
 - `js/capture.js` : le fil audio (AudioWorklet) qui copie le micro. Il ne perd rien quand la page est occupée,
   contrairement à l'ancien ScriptProcessor (34 trous en 5 s de page bloquée, contre 0).
+- `js/retouche.js` : retire de la prise les lectures abandonnées avec `R` (coupe dans les pauses, recale le bilan).
+  Essayé sur les prises du 11 et du 12/12 : 8 coupes, toutes entre la fin de la phrase d'avant et la relecture.
 - `js/projet.js` : dossiers et prises.
 - `js/ia.js` : fournisseurs LLM et réalisateur.
 - `sw.js` : fonctionnement hors ligne ; il revalide chaque fichier auprès du serveur.

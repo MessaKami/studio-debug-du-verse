@@ -17,11 +17,20 @@
 
   // WAV mono PCM 24 bits. Si `json` est fourni, il est ajouté dans un bloc « ddvb » après le son :
   // les logiciels audio l'ignorent, et recaler_prise.py sait le relire.
-  function encoderWav(morceaux, frequence, json) {
+  // `retirees` : les lectures ratées coupées (bloc « ddvr », PCM 16 bits mis bout à bout) ;
+  // prompteur/restaurer_prise.py s'en sert pour reconstruire la prise brute en cas de besoin.
+  function encoderWav(morceaux, frequence, json, retirees) {
     const total = morceaux.reduce((a, m) => a + m.length, 0);
-    const extra = json ? new TextEncoder().encode(json) : null;
+    const blocs = [];
+    if (json) blocs.push(["ddvb", new TextEncoder().encode(json)]);
+    if (retirees && retirees.length) {
+      const n = retirees.reduce((a, r) => a + r.length, 0), pcm = new Uint8Array(n * 2), dv = new DataView(pcm.buffer);
+      let k = 0;
+      for (const r of retirees) for (let i = 0; i < r.length; i++, k += 2) dv.setInt16(k, Math.max(-32768, Math.min(32767, Math.round(r[i] * 32767))), true);
+      blocs.push(["ddvr", pcm]);
+    }
     const bourrage = (total * 3) & 1;   // un bloc RIFF commence toujours sur un octet pair
-    const tailleExtra = extra ? bourrage + 8 + extra.length + (extra.length & 1) : 0;
+    const tailleExtra = blocs.length ? bourrage + blocs.reduce((a, [, d]) => a + 8 + d.length + (d.length & 1), 0) : 0;
     const buf = new ArrayBuffer(44 + total * 3 + tailleExtra), v = new DataView(buf);
     const ecrire = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
     ecrire(0, "RIFF"); v.setUint32(4, 36 + total * 3 + tailleExtra, true); ecrire(8, "WAVE"); ecrire(12, "fmt ");
@@ -37,10 +46,13 @@
         o += 3;
       }
     }
-    if (extra) {
+    if (blocs.length) {
       o += bourrage;
-      ecrire(o, "ddvb"); v.setUint32(o + 4, extra.length, true);
-      new Uint8Array(buf, o + 8, extra.length).set(extra);
+      for (const [id, d] of blocs) {
+        ecrire(o, id); v.setUint32(o + 4, d.length, true);
+        new Uint8Array(buf, o + 8, d.length).set(d);
+        o += 8 + d.length + (d.length & 1);
+      }
     }
     return new Blob([buf], { type: "audio/wav" });
   }
@@ -141,6 +153,8 @@
       this.dernierEmis = -1;   // l'hypothèse en cours continue : ses mots gardent leur heure
       this.emettrePosition(this.aligneur.jetonSuivant(), true, true, jeton);
     }
+    // Après un R, l'écoute repart de zéro : plus rien de l'hypothèse d'avant n'arrivera.
+    ecouteNeuve() { this.ignorer = 0; this.dernierPartiel = ""; this.tMots = []; this.vus = 0; }
     terminer(nomWav, frequence, duree) {
       const J = this.script.jetons;
       const lus = J.slice(this.debut).filter((j) => j.n.length);
@@ -164,7 +178,7 @@
   class Moteur {
     constructor(emettre) {
       this.emettre = emettre;
-      this.session = null; this.reco = null; this.recoActive = false;
+      this.session = null; this.reco = null; this.recoActive = false; this.coupeJusqua = 0;
       this.ctx = null; this.flux = null; this.canal = 0;
       this.morceaux = null; this.enregistre = false; this.dernierNiveau = 0;
       this.demo = null;
@@ -250,7 +264,7 @@
         if (SR.available && (await SR.available({ langs: ["fr-FR"], processLocally: true })) === "available") r.processLocally = true;
       } catch (_) { /* ancienne version : reconnaissance en ligne */ }
       r.onresult = (e) => {
-        if (!this.session) return;
+        if (!this.session || performance.now() < this.coupeJusqua) return;   // écoute coupée par un R
         let interim = "";
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const texte = e.results[i][0].transcript.trim();
@@ -263,7 +277,10 @@
         if (e.error === "no-speech" || e.error === "aborted") return;
         this.emettre({ type: "erreur", message: `Reconnaissance vocale : ${e.error}` + (e.error === "network" ? " (connexion Internet nécessaire)" : "") });
       };
-      r.onend = () => { if (this.recoActive) try { this.lancerReco(r); } catch (_) {} };
+      r.onend = () => {
+        this.coupeJusqua = 0;
+        if (this.recoActive) try { this.lancerReco(r); } catch (_) {}
+      };
       this.reco = r; this.recoActive = true;
       this.lancerReco(r);
     }
@@ -278,12 +295,13 @@
       this.reco = null;
     }
 
-    async demarrer({ script, chemin, debut, tempo, enregistrer }) {
+    async demarrer({ script, chemin, debut, tempo, enregistrer, couper }) {
       this.session = new Session(this, script, chemin, debut, tempo);
       if (this.demo) { this.demo.lancer(this.session, script, debut, tempo); return; }
       if (!this.ctx) throw new Error("Aucun micro ouvert : choisis un micro en haut de la page.");
       if (this.ctx.state === "suspended") await this.ctx.resume();
       this.enregistre = enregistrer; this.morceaux = enregistrer ? [] : null; this.debutAudio = performance.now();
+      this.couper = couper !== false;
       this.satures = 0; this.crete = 0;
       if (!Moteur.recoDisponible()) this.emettre({ type: "erreur", message: "Ce navigateur n'a pas de reconnaissance vocale : utilise Chrome ou Edge." });
       else await this.demarrerReco();
@@ -293,6 +311,15 @@
       if (!this.session) return;
       this.session.reprise(jeton);
       if (this.demo && this.demo.reprendre) this.demo.reprendre(jeton);
+      // Quand tu appuies sur R, tu viens de t'arrêter : Chrome envoie souvent au même moment le texte de la
+      // phrase ratée, revu et corrigé. Ces mots-là arrivaient après le retour en arrière et faisaient croire
+      // que tu étais déjà loin dans la phrase (phrase grisée, « trop rapide »). On coupe donc l'écoute en
+      // cours : la relecture repart d'une écoute neuve. Garde-fou : 1,5 s au plus sans résultat.
+      if (this.reco && !this.demo) {
+        this.coupeJusqua = performance.now() + 1500;
+        this.session.ecouteNeuve();
+        try { this.reco.abort(); } catch (_) { this.coupeJusqua = 0; }
+      }
     }
 
     // Termine la prise. Renvoie { bilan, wav (Blob|null), nom }
@@ -305,13 +332,29 @@
       this.session = null;
       const nom = `prise-${horodatage()}`;
       const frequence = this.ctx ? this.ctx.sampleRate : 48000;
-      const audio = this.morceaux && this.morceaux.length ? this.morceaux : null;
+      let audio = this.morceaux && this.morceaux.length ? this.morceaux : null;
       const duree = audio ? audio.reduce((a, m) => a + m.length, 0) / frequence : s.secondes();
       this.morceaux = null; this.enregistre = false;
-      const bilan = Object.assign(s.terminer(audio ? `${nom}.wav` : null, frequence, duree), extra);
+      let bilan = Object.assign(s.terminer(audio ? `${nom}.wav` : null, frequence, duree), extra);
       if (audio) Object.assign(bilan, { saturations: this.satures, crete_dbfs: Math.round(200 * Math.log10(this.crete + 1e-9)) / 10, capture: this.capture });
+      // Lectures abandonnées avec R : retirées du WAV (voir retouche.js), gardées à part dans le bloc « ddvr ».
+      let retirees = null;
+      if (audio && this.couper && window.Retouche) {
+        try {
+          const plat = new Float32Array(audio.reduce((a, m) => a + m.length, 0));
+          let o = 0;
+          for (const m of audio) { plat.set(m, o); o += m.length; }
+          const r = window.Retouche.couperReprises(plat, frequence, s.script, bilan);
+          if (r.coupes.length) {
+            bilan = window.Retouche.recalerBilan(bilan, r.coupes);
+            Object.assign(bilan, { duree_brute: bilan.duree, duree: Math.round(r.audio.length / frequence * 100) / 100 });
+            audio = [r.audio]; retirees = r.retirees;
+          }
+          if (r.ratees) bilan.reprises_non_coupees = r.ratees;
+        } catch (e) { bilan.erreur_coupe = String(e && e.message || e); }   // en cas de souci, la prise reste entière
+      }
       // Le bilan voyage aussi dans le WAV : une prise téléchargée seule ne perd rien.
-      const wav = audio ? encoderWav(audio, frequence, JSON.stringify(bilan)) : null;
+      const wav = audio ? encoderWav(audio, frequence, JSON.stringify(bilan), retirees) : null;
       return { bilan, wav, nom };
     }
   }

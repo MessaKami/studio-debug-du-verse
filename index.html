@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icone.svg" type="image/svg+xml">
 <!-- ?v= : à changer à chaque mise en ligne, sinon Chrome peut resservir l'ancienne version (cache de 10 min) -->
-<link rel="stylesheet" href="style.css?v=20261211-8">
+<link rel="stylesheet" href="style.css?v=20261212-1">
 </head>
 <body>
 <header class="barre-outils">
@@ -38,9 +38,11 @@
     <button id="adopter" class="adopter" hidden></button>
   </div>
   <div class="groupe options">
+    <label title="Comme un prompteur à suivi vocal : le texte avance quand tu parles et t'attend quand tu t'arrêtes, sans tempo imposé. Décoché : bande rythmo à tempo fixe."><input id="voix" type="checkbox" checked> Le texte suit ma voix</label>
     <label><input id="attendre" type="checkbox" checked> Le texte m'attend</label>
     <label title="Si tu lis plus vite que la bande, elle accélère pour te suivre"><input id="suivre" type="checkbox" checked> La bande me suit</label>
     <label><input id="enregistrer" type="checkbox" checked> Enregistrer la prise</label>
+    <label title="Quand tu appuies sur R, la lecture ratée est retirée de la prise (elle reste gardée à part dans le fichier)"><input id="couper" type="checkbox" checked> Retirer les phrases ratées (R)</label>
     <label><input id="montage" type="checkbox"> Repères de montage</label>
     <label title="Un lecteur fantôme lit le script tout seul : pour essayer sans micro"><input id="demo" type="checkbox"> Mode démo</label>
   </div>
@@ -121,11 +123,12 @@
 </dialog>
 
 <div id="toast" class="toast"></div>
-<script src="js/analyse.js?v=20261211-8"></script>
-<script src="js/alignement.js?v=20261211-8"></script>
-<script src="js/moteur.js?v=20261211-8"></script>
-<script src="js/projet.js?v=20261211-8"></script>
-<script src="js/ia.js?v=20261211-8"></script>
-<script src="app.js?v=20261211-8"></script>
+<script src="js/analyse.js?v=20261212-1"></script>
+<script src="js/alignement.js?v=20261212-1"></script>
+<script src="js/retouche.js?v=20261212-1"></script>
+<script src="js/moteur.js?v=20261212-1"></script>
+<script src="js/projet.js?v=20261212-1"></script>
+<script src="js/ia.js?v=20261212-1"></script>
+<script src="app.js?v=20261212-1"></script>
 </body>
 </html>

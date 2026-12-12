@@ -185,3 +185,6 @@ dialog select { max-width: none; }
 /* La bande te suit (tu lis plus vite que son tempo) */
 .tempo-etat.suit { background: rgba(88, 166, 255, .18); color: var(--accent); }
 .adopter { background: rgba(137, 87, 229, .25); border-color: #8957e5; }
+
+/* Mode « le texte suit ma voix » : réglages de la bande rythmo grisés */
+.options label.inactif { opacity: .45; }
