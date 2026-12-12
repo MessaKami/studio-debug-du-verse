@@ -57,7 +57,8 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
     **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
 - **Phrases ratées** : avec « Retirer les phrases ratées (R) » coché (par défaut), chaque lecture abandonnée avec `R`
   est retirée du WAV à la fin de la prise, avec le clic de la touche. On coupe dans la pause avant la phrase ratée
-  et juste avant ta relecture : il reste une pause naturelle d'environ 0,4 s.
+  et juste avant ta relecture : il reste une pause naturelle d'environ 0,4 s. Si tu avais enchaîné la phrase ratée
+  sans t'arrêter, le studio coupe dans le blanc le plus court juste avant elle.
   Appuyer plusieurs fois sur `R` recommence toujours la même phrase, et tout part.
   Les morceaux retirés restent rangés dans le WAV : si une coupe a mangé un mot,
   `prompteur\restaurer_prise.py <prise.wav>` reconstruit la prise brute à côté.
@@ -168,7 +169,7 @@ Pas de build, pas de dépendance :
 - `js/capture.js` : le fil audio (AudioWorklet) qui copie le micro. Il ne perd rien quand la page est occupée,
   contrairement à l'ancien ScriptProcessor (34 trous en 5 s de page bloquée, contre 0).
 - `js/retouche.js` : retire de la prise les lectures abandonnées avec `R` (coupe dans les pauses, recale le bilan).
-  Essayé sur les prises du 11 et du 12/12 : 8 coupes, toutes entre la fin de la phrase d'avant et la relecture.
+  Essayé sur trois prises du 11 et du 12/12 : 13 coupes, toutes entre la fin de la phrase d'avant et la relecture.
 - `js/projet.js` : dossiers et prises.
 - `js/ia.js` : fournisseurs LLM et réalisateur.
 - `sw.js` : fonctionnement hors ligne ; il revalide chaque fichier auprès du serveur.

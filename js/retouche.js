@@ -7,7 +7,9 @@
 // - la fin est le début de la relecture, c'est-à-dire la fin du premier silence après le R
 //   (le clic de la touche, trop bref, compte comme du silence).
 // On coupe au milieu des deux pauses : il reste une pause naturelle d'environ 0,4 s entre les deux phrases.
-// Si une pause n'est pas trouvée, ce R n'est pas coupé (on préfère garder trop que couper un mot).
+// Phrases enchaînées sans vraie pause (« …du Verse. Moi je suis… », prise du 12/12) : on coupe dans le blanc
+// le plus calme près du début estimé, s'il est sous le seuil des pauses pendant 60 ms.
+// Sinon, ce R n'est pas coupé (on préfère garder trop que couper un mot).
 
 (function () {
   const TRAME = 0.02;          // analyse par tranches de 20 ms
@@ -53,6 +55,18 @@
     return { liste: res, seuil, bruit };
   }
 
+  // Blanc de 60 ms sous le seuil, entre de et a (secondes), le plus proche de vise. Renvoie son milieu, ou null.
+  function creux(env, seuil, de, a, vise) {
+    let mieux = null, note = Infinity;
+    for (let i = Math.max(0, Math.ceil(de / TRAME)); i + 3 <= Math.min(env.length, Math.floor(a / TRAME)); i++) {
+      const niveau = (env[i] + env[i + 1] + env[i + 2]) / 3, milieu = (i + 1.5) * TRAME;
+      if (niveau > seuil) continue;
+      const n = niveau + 6 * Math.abs(milieu - vise);   // 6 dB par seconde d'écart au début probable
+      if (n < note) { note = n; mieux = milieu; }
+    }
+    return mieux;
+  }
+
   // Début estimé de la lecture abandonnée : premier mot de la phrase relue entendu après la phrase d'avant.
   // Les mots déjà retirés (dans une coupe) ne comptent pas : si R renvoie à une phrase lue avant une
   // coupe, c'est cette lecture-là qui part, avec tout ce qui la suit.
@@ -78,7 +92,8 @@
     const R = (bilan.evenements || []).filter((e) => e.type === "reprise");
     if (!R.length) return { audio, coupes: [], retirees: [], ratees: 0 };
     const phraseDe = (i) => (i < script.jetons.length ? script.jetons[i].s : script.phrases.length);
-    const { liste } = pauses(enveloppe(audio, sr));
+    const env = enveloppe(audio, sr);
+    const { liste, seuil } = pauses(env);
     let coupes = [];
     let ratees = 0, ciblePrec = null;
     for (const e of R) {
@@ -99,8 +114,12 @@
         const d = Math.abs(p[1] - (estime + 0.3)) - 0.3 * Math.min(p[1] - p[0], 0.8);   // les longues pauses comptent plus
         if (d < ecart) { ecart = d; meilleure = p; }
       }
-      if (!meilleure) { ratees++; ciblePrec = null; continue; }
-      const debut = meilleure[0] + Math.min(GARDE_AVANT, (meilleure[1] - meilleure[0]) / 2);
+      let debut = meilleure ? meilleure[0] + Math.min(GARDE_AVANT, (meilleure[1] - meilleure[0]) / 2) : null;
+      if (debut === null) {
+        const c = creux(env, seuil, estime - 0.4, Math.min(estime + 1.0, tR, pauseFin[0]), estime + 0.3);
+        if (c !== null && !coupes.some(([a, b]) => c >= a && c <= b)) debut = c;
+      }
+      if (debut === null) { ratees++; ciblePrec = null; continue; }
       if (fin - debut < 0.2 || fin - debut > 60) { ratees++; ciblePrec = null; continue; }   // 60 s : sûrement une erreur
       // La nouvelle coupe absorbe celles qu'elle recouvre.
       const avantDebut = coupes.filter(([, b]) => b < debut);
