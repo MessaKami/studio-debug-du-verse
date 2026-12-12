@@ -8,13 +8,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icone.svg" type="image/svg+xml">
 <!-- ?v= : à changer à chaque mise en ligne, sinon Chrome peut resservir l'ancienne version (cache de 10 min) -->
-<link rel="stylesheet" href="style.css?v=20261212-2">
+<link rel="stylesheet" href="style.css?v=20261212-3">
 </head>
 <body>
 <header class="barre-outils">
   <div class="groupe">
     <button id="dossier" title="Choisir E:\StarCitizen (ou son dossier videos, ou un dossier de vidéo)">📁 Dossier</button>
-    <label class="bouton-fichier" title="Ouvrir un script .md sans choisir de dossier">⤒ Importer<input id="importer" type="file" accept=".md,.txt" hidden></label>
+    <label class="bouton-fichier" title="Ouvrir un script .md sans choisir de dossier, ou ton profil de voix (profil-voix.json)">⤒ Importer<input id="importer" type="file" accept=".md,.txt,.json" hidden></label>
     <label>Script <select id="choix-script"></select></label>
     <button id="recharger" title="Recharger le script">↻</button>
   </div>
@@ -123,12 +123,12 @@
 </dialog>
 
 <div id="toast" class="toast"></div>
-<script src="js/analyse.js?v=20261212-2"></script>
-<script src="js/alignement.js?v=20261212-2"></script>
-<script src="js/retouche.js?v=20261212-2"></script>
-<script src="js/moteur.js?v=20261212-2"></script>
-<script src="js/projet.js?v=20261212-2"></script>
-<script src="js/ia.js?v=20261212-2"></script>
-<script src="app.js?v=20261212-2"></script>
+<script src="js/analyse.js?v=20261212-3"></script>
+<script src="js/alignement.js?v=20261212-3"></script>
+<script src="js/retouche.js?v=20261212-3"></script>
+<script src="js/moteur.js?v=20261212-3"></script>
+<script src="js/projet.js?v=20261212-3"></script>
+<script src="js/ia.js?v=20261212-3"></script>
+<script src="app.js?v=20261212-3"></script>
 </body>
 </html>

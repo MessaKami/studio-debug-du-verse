@@ -61,7 +61,7 @@
   class Session {
     constructor(moteur, script, chemin, debut, tempo) {
       this.m = moteur; this.script = script; this.chemin = chemin; this.debut = debut; this.tempo = tempo;
-      this.aligneur = new Aligneur(script.jetons, debut);
+      this.aligneur = new Aligneur(script.jetons, debut, script.alias || []);
       this.t0 = performance.now();
       this.evenements = [{ t: 0, type: "debut", jeton: debut }];
       this.occurrences = new Map();

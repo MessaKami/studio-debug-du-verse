@@ -37,6 +37,8 @@ const etat = {
   historique: [], debutReel: 0,
   derniereReprise: null, // phrase recommencée avec R, tant que tu ne l'as pas finie
   spans: [], phraseAffichee: -1, spansPhrase: [],
+  xs: [], xFin: 0,       // position de chaque mot sur la bande (px)
+  alias: [],             // ce que Chrome écrit quand tu dis les noms du jeu (profil de voix)
   suivi: null,           // phrases dites pendant la prise (pour le réalisateur IA)
   dernierePrise: null,
 };
@@ -86,6 +88,19 @@ function vitesseBande() {
   if (e > SUIVI_SEUIL) v += (e - SUIVI_SEUIL) * SUIVI_GAIN;
   else if (e < -SUIVI_SEUIL) v += (e + SUIVI_SEUIL) * SUIVI_GAIN;
   return Math.max(0.5, Math.min(SUIVI_MAX, v));
+}
+// Position sur la bande (px) d'un instant du plan. La bande rythmo place les mots selon leur durée ; quand elle suit
+// ta voix, elle les place comme un texte normal : entre deux mots, on avance au prorata.
+function xDe(t) {
+  const J = etat.jetons, X = etat.xs;
+  if (!J.length || X.length !== J.length) return t * PPS;
+  if (t <= J[0].debut) return X[0] + (t - J[0].debut) * PPS;
+  let bas = 0, haut = J.length - 1;
+  while (bas < haut) { const m = (bas + haut + 1) >> 1; if (J[m].debut <= t) bas = m; else haut = m - 1; }
+  const dernier = bas + 1 >= J.length;
+  const t1 = dernier ? etat.duree : J[bas + 1].debut, x1 = dernier ? etat.xFin : X[bas + 1];
+  if (t >= t1) return x1 + (t - t1) * PPS;
+  return X[bas] + (x1 - X[bas]) * (t - J[bas].debut) / Math.max(1e-6, t1 - J[bas].debut);
 }
 function tempsLecteur() {
   const J = etat.jetons;
@@ -227,51 +242,70 @@ function construireBande() {
   const piste = $("piste");
   piste.innerHTML = "";
   etat.spans = [];
-  const frag = document.createDocumentFragment();
-  for (const j of etat.jetons) {
+  const J = etat.jetons;
+  for (const j of J) {
     const sp = document.createElement("span");
     sp.className = "mot" + (j.e ? " appui" : "");
     sp.textContent = j.t;
-    sp.style.left = `${j.debut * PPS}px`;
-    frag.appendChild(sp);
+    piste.appendChild(sp);
     etat.spans.push(sp);
-    if (j.pause >= 0.35) {
-      const p = document.createElement("div");
-      p.className = "pause" + (j.pause >= 0.8 ? " longue" : "");
-      p.style.left = `${(j.debut + j.duree) * PPS + 8}px`;
-      p.style.width = `${Math.max(4, j.pause * PPS - 16)}px`;
-      frag.appendChild(p);
-    }
   }
+  const largeurs = etat.spans.map((sp) => sp.offsetWidth || 1);
+  if (etat.voix) {
+    // Le texte suit ta voix : la bande n'a pas à montrer la durée des mots. Texte normal, espaces réguliers ;
+    // un blanc ne marque qu'une vraie pause (fin de phrase, / ou //), avec des pointillés. Avant, « 890 » (5 syllabes
+    // pour 3 caractères) laissait un trou de 241 px avant « Jump », et tu t'arrêtais.
+    const taille = parseFloat(getComputedStyle(etat.spans[0] || piste).fontSize) || 46;
+    let x = 0;
+    etat.xs = J.map((j, i) => {
+      const ici = x;
+      x += largeurs[i] + taille * 0.3 + (j.pause >= 0.35 ? taille * (0.6 + Math.min(j.pause, 1.5)) : 0);
+      return ici;
+    });
+    etat.xFin = x;
+  } else {
+    // Bande rythmo : la largeur de chaque mot correspond à sa durée.
+    etat.xs = J.map((j) => j.debut * PPS);
+    etat.xFin = etat.duree * PPS;
+    etat.spans.forEach((sp, i) => {
+      const echelle = Math.min(1.6, Math.max(0.5, (J[i].duree * PPS - 12) / largeurs[i]));   // 12 px d'air entre deux mots
+      sp.style.transform = `scaleX(${echelle.toFixed(3)})`;
+    });
+  }
+  const frag = document.createDocumentFragment();
+  J.forEach((j, i) => {
+    etat.spans[i].style.left = `${etat.xs[i]}px`;
+    if (j.pause < 0.35) return;
+    const fin = etat.xs[i] + (etat.voix ? largeurs[i] : j.duree * PPS);
+    const suivant = i + 1 < J.length ? etat.xs[i + 1] : etat.xFin;
+    const p = document.createElement("div");
+    p.className = "pause" + (j.pause >= 0.8 ? " longue" : "");
+    p.style.left = `${fin + 8}px`;
+    p.style.width = `${Math.max(4, suivant - fin - 16)}px`;
+    frag.appendChild(p);
+  });
   for (const c of etat.chapitres) {
-    const j = etat.jetons[c.debut];
-    if (!j) continue;
+    if (!J[c.debut]) continue;
     const d = document.createElement("div");
     d.className = "marque-chapitre";
-    d.style.left = `${j.debut * PPS - 14}px`;
+    d.style.left = `${etat.xs[c.debut] - 14}px`;
     const span = document.createElement("span");
     span.textContent = c.titre;
     d.appendChild(span);
     frag.appendChild(d);
   }
   for (const r of etat.reperes) {
-    const j = etat.jetons[Math.min(r.avant, etat.jetons.length - 1)];
-    if (!j) continue;
+    const k = Math.min(r.avant, J.length - 1);
+    if (!J[k]) continue;
     const d = document.createElement("div");
     const ton = r.type === "TON";   // indication de jeu pour toi, toujours visible ; les autres sont pour le montage
     d.className = ton ? "marque-ton" : "marque-montage";
     d.textContent = ton ? r.valeur : `${r.type} · ${r.valeur}`;
-    d.style.left = `${j.debut * PPS}px`;
+    d.style.left = `${etat.xs[k]}px`;
     frag.appendChild(d);
   }
   piste.appendChild(frag);
-  piste.style.width = `${etat.duree * PPS + 3000}px`;
-  // Principe de la bande rythmo : la largeur de chaque mot correspond à sa durée.
-  const largeurs = etat.spans.map((sp) => sp.offsetWidth || 1);
-  etat.spans.forEach((sp, i) => {
-    const echelle = Math.min(1.6, Math.max(0.5, (etat.jetons[i].duree * PPS - 12) / largeurs[i]));   // 12 px d'air entre deux mots
-    sp.style.transform = `scaleX(${echelle.toFixed(3)})`;
-  });
+  piste.style.width = `${etat.xFin + 3000}px`;
 }
 
 function construireSommaire() {
@@ -527,7 +561,7 @@ async function demarrer() {
   b.classList.add("actif");
   b.innerHTML = "■ Arrêter <kbd>Espace</kbd>";
   try {
-    await moteur.demarrer({ script: { jetons: etat.jetons, phrases: etat.phrases }, chemin: etat.chemin,
+    await moteur.demarrer({ script: { jetons: etat.jetons, phrases: etat.phrases, alias: etat.alias }, chemin: etat.chemin,
       debut: etat.debut, tempo: etat.tempo, enregistrer: $("enregistrer").checked && !demo, couper: $("couper").checked });
   } catch (e) {
     toast(e.message, true);
@@ -803,7 +837,7 @@ function image(maintenant) {
       ? `${formatDuree(etat.jetons[etat.debut].debut)} / ${formatDuree(etat.duree)}` : "0:00";
   }
   const barre = $("bande").clientWidth * POS_BARRE;
-  $("piste").style.transform = `translateX(${(barre - etat.horloge * PPS).toFixed(1)}px)`;
+  $("piste").style.transform = `translateX(${(barre - xDe(etat.horloge)).toFixed(1)}px)`;
   requestAnimationFrame(image);
 }
 
@@ -826,6 +860,17 @@ function brancher() {
   $("importer").onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;
+    if (/\.json$/i.test(f.name)) {   // profil de voix (prompteur/profil_voix.py), gardé dans ce navigateur
+      e.target.value = "";
+      try {
+        const texte = await f.text(), profil = JSON.parse(texte);
+        if (!profil.alias) throw new Error("ce fichier n'est pas un profil de voix");
+        localStorage.setItem("profil-voix", texte);
+        etat.alias = Alignement.aliasDuProfil(profil);
+        toast(`Profil de voix chargé : ${Object.keys(profil.alias).length} noms du jeu tels que Chrome les entend chez toi`);
+      } catch (err) { toast(`Profil de voix : ${err.message}`, true); }
+      return;
+    }
     const chemin = await Projet.importer(f.name, await f.text());
     await chargerListe();
     $("choix-script").value = chemin;
@@ -842,7 +887,10 @@ function brancher() {
   $("suivre").checked = etat.suivre;
   $("suivre").onchange = (e) => { etat.suivre = e.target.checked; localStorage.setItem("suivre", e.target.checked ? "1" : "0"); e.target.blur(); };
   $("voix").checked = etat.voix;
-  $("voix").onchange = (e) => { etat.voix = e.target.checked; localStorage.setItem("voix", e.target.checked ? "1" : "0"); majModeVoix(); e.target.blur(); };
+  $("voix").onchange = (e) => {
+    etat.voix = e.target.checked; localStorage.setItem("voix", e.target.checked ? "1" : "0"); majModeVoix(); e.target.blur();
+    if (etat.jetons.length) { construireBande(); marquerDits(etat.court ? etat.lecteur : etat.debut); }   // texte normal ou bande rythmo
+  };
   $("couper").checked = localStorage.getItem("couper") !== "0";
   $("couper").onchange = (e) => { localStorage.setItem("couper", e.target.checked ? "1" : "0"); e.target.blur(); };
   $("montage").onchange = (e) => $("bande").classList.toggle("montrer-montage", e.target.checked);
@@ -924,6 +972,7 @@ function majModeVoix() {
 }
 
 async function init() {
+  try { etat.alias = Alignement.aliasDuProfil(JSON.parse(localStorage.getItem("profil-voix") || "null")); } catch (_) { etat.alias = []; }
   brancher();
   majModeVoix();
   $("attendre").checked = etat.attendre;

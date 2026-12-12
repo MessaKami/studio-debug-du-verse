@@ -46,15 +46,24 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
 - **Le texte suit ta voix** (par défaut depuis le 12/12) : comme les prompteurs à suivi vocal (PromptSmart et
   les autres), le texte avance quand tu parles et t'attend quand tu t'arrêtes. Aucun tempo imposé, aucune note
   « trop vite » : prends le temps de lire la phrase avant de la dire, et fais tes pauses où tu veux.
-  Décoche « Le texte suit ma voix » pour revenir à la bande rythmo, qui défile à un tempo fixe :
+  La bande s'affiche alors comme un texte normal, avec des espaces réguliers. Un blanc avec des pointillés marque
+  une vraie pause (fin de phrase, `/`), des tirets une longue pause (`//`, changement de paragraphe). Les mots en
+  rouge souligné (en gras sous la bande) sont ceux à appuyer, `*mot*` dans le script. Rien d'autre ne change de taille.
+- **Ton profil de voix** : **⤒ Importer** aussi `E:\StarCitizen\production\profil-voix.json`, fait par
+  `prompteur/profil_voix.py` à partir de tes prises. Le studio apprend ce que Chrome écrit quand tu dis les noms du
+  jeu (« leur ville » pour Lorville, « lycée » pour Hull C, « si il dit » pour CIG) et ne perd plus le fil dessus.
+  Il ne s'en sert que si le nom arrive dans le texte. Le profil reste dans ce navigateur.
+- **La bande rythmo** : décoche « Le texte suit ma voix ». La bande défile à un tempo fixe et la largeur de chaque
+  mot correspond au temps qu'il faut pour le dire : un mot court à écrire mais long à dire (« 890 », un sigle) est
+  étiré et laisse un blanc derrière lui. Ce n'est pas une pause.
   - si tu ralentis, le texte t'attend ; l'indicateur et la jauge te disent si tu vas trop vite ou trop lentement ;
-- **Le ton** : une balise `[TON: posé, souriant]` dans le script s'affiche au-dessus de la phrase (et sur la bande),
-  jusqu'à la balise suivante. Elle dit comment jouer le passage.
   - **la bande te suit** : pendant la prise, elle apprend ton tempo et roule à ta vitesse (entre 0,85 et 1,35 fois son
     réglage). Si tu prends de l'avance, elle accélère encore pour te rattraper (jusqu'à 1,6 fois son tempo) et l'indicateur
     passe au bleu. Décoche « La bande me suit » pour un défilement fixe ;
   - **ton tempo** s'affiche pendant la prise. À la fin, si tu lisais à un autre tempo que la bande, le bouton
     **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
+- **Le ton** : une balise `[TON: posé, souriant]` dans le script s'affiche au-dessus de la phrase (et sur la bande),
+  jusqu'à la balise suivante. Elle dit comment jouer le passage.
 - **Phrases ratées** : avec « Retirer les phrases ratées (R) » coché (par défaut), chaque lecture abandonnée avec `R`
   est retirée du WAV à la fin de la prise, avec le clic de la touche. On coupe dans la pause avant la phrase ratée
   et juste avant ta relecture : il reste une pause naturelle d'environ 0,4 s. Si tu avais enchaîné la phrase ratée
