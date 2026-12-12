@@ -46,6 +46,9 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
 - **Le texte suit ta voix** (par défaut depuis le 12/12) : comme les prompteurs à suivi vocal (PromptSmart et
   les autres), le texte avance quand tu parles et t'attend quand tu t'arrêtes. Aucun tempo imposé, aucune note
   « trop vite » : prends le temps de lire la phrase avant de la dire, et fais tes pauses où tu veux.
+  Chrome reconnaît les mots par paquets, avec un temps de retard. Pour que le texte glisse au lieu d'avancer par
+  à-coups, la bande avance à ton rythme tant que le micro t'entend parler, s'arrête dès que tu te tais, et Chrome
+  ne sert qu'à corriger sa position, en douceur.
   La bande s'affiche alors comme un texte normal, avec des espaces réguliers. Un blanc avec des pointillés marque
   une vraie pause (fin de phrase, `/`), des tirets une longue pause (`//`, changement de paragraphe). Les mots en
   rouge souligné (en gras sous la bande) sont ceux à appuyer, `*mot*` dans le script. Rien d'autre ne change de taille.

@@ -14,8 +14,8 @@ const SUIVI_GAIN = 0.8;     // accélération par seconde d'avance
 const SUIVI_MAX = 1.6;      // la bande ne va jamais plus de 1,6 fois plus vite que son tempo
 const RYTHME_MIN = 0.85, RYTHME_MAX = 1.35;   // pendant la prise, la bande apprend ton tempo dans ces limites
 // Mode « le texte suit ma voix » (comme les prompteurs à suivi vocal) : pas de tempo imposé, le texte avance
-// quand tu parles et s'arrête quand tu t'arrêtes. La barre se tient juste après le dernier mot reconnu.
-const VOIX_AVANCE = 0.35, VOIX_GAIN = 2.5, VOIX_MAX = 3;
+// quand tu parles et s'arrête quand tu t'arrêtes. Le calcul est dans js/suivi.js.
+const VOIX_LISSAGE = 3;     // la vitesse de la bande rejoint celle demandée en 1/3 s environ
 const TEMPO_MIN = 110, TEMPO_MAX = 240;
 
 const $ = (id) => document.getElementById(id);
@@ -81,7 +81,7 @@ function mediane(valeurs) {
 // Avant, elle restait derrière toi et tu attendais le mot suivant en plein milieu de ta phrase.
 function vitesseBande() {
   if (etat.horloge < etat.jetons[etat.debut].debut) return 1;   // décompte
-  if (etat.voix) return Math.max(0, Math.min(VOIX_MAX, (tempsLecteur() + VOIX_AVANCE - etat.horloge) * VOIX_GAIN));
+  if (etat.voix) return etat.suiviVoix ? etat.suiviVoix.vitesse(etat.horloge, performance.now() / 1000) : 0;
   if (!etat.suivre) return 1;
   const e = etat.ecartLisse;
   let v = etat.rythme;
@@ -130,6 +130,7 @@ function markdownSimple(md) {
 function recevoir(m) {
   switch (m.type) {
     case "niveau": afficherNiveau(m); break;
+    case "activite": if (etat.suiviVoix) etat.suiviVoix.niveau(m.db, performance.now() / 1000); break;
     case "pos": positionLecteur(m.jeton, m.retour, m.ferme, m.cible); break;
     case "entendu":
       $("entendu").textContent = m.texte || "—";
@@ -409,6 +410,10 @@ function positionLecteur(jeton, retour, ferme, cible) {
   suivrePhrases(nouveau, retour, ferme, cible);
   if (nouveau === ancien && !retour) return;
   etat.lecteur = nouveau;
+  if (etat.suiviVoix) {
+    const t = performance.now() / 1000;
+    if (retour) etat.suiviVoix.repartir(nouveau, t); else etat.suiviVoix.recu(nouveau, t);
+  }
   if (etat.derniereReprise != null && nouveau > etat.phrases[J[etat.derniereReprise].s].fin + 1) etat.derniereReprise = null;
   if (nouveau > ancien) {
     for (let i = ancien; i < nouveau; i++) etat.spans[i] && etat.spans[i].classList.add("dit");
@@ -521,6 +526,7 @@ function reprise(jetonForce) {
   etat.derniereReprise = cible;
   moteur.reprise(cible);
   etat.lecteur = cible;
+  if (etat.suiviVoix) etat.suiviVoix.repartir(cible, performance.now() / 1000);
   etat.horloge = J[cible].debut - 1.5;
   etat.ecartLisse = 0;
   etat.historique = [];   // ton tempo se remesure après la reprise (le retour en arrière le fausserait)
@@ -597,6 +603,8 @@ async function demarrer() {
   etat.historique = [];
   etat.tempos = []; etat.dernierEchantillon = 0; etat.vitesse = 1; etat.rythme = 1;
   etat.trace = []; etat.derniereTrace = 0;
+  etat.suiviVoix = new SuiviVoix((i) => (i < etat.jetons.length ? etat.jetons[i].debut : etat.duree));
+  etat.suiviVoix.repartir(etat.debut, performance.now() / 1000);
   $("adopter").hidden = true;
   $("debit").textContent = "Ton tempo : —";
   etat.debutReel = performance.now() / 1000;
@@ -869,9 +877,9 @@ function image(maintenant) {
   const dt = Math.max(0, (maintenant - derniereImage) / 1000);
   derniereImage = maintenant;
   if (etat.court && etat.jetons.length) {
-    // Suivi de la voix : Chrome envoie les mots par paquets, on lisse la vitesse pour que le texte glisse.
+    // Suivi de la voix : la bande avance à ton rythme tant que tu parles (js/suivi.js), la vitesse est lissée.
     const v = vitesseBande();
-    etat.vitesse = etat.voix && etat.horloge >= etat.jetons[etat.debut].debut ? etat.vitesse + (v - etat.vitesse) * Math.min(1, dt * 5) : v;
+    etat.vitesse = etat.voix && etat.horloge >= etat.jetons[etat.debut].debut ? etat.vitesse + (v - etat.vitesse) * Math.min(1, dt * VOIX_LISSAGE) : v;
     etat.horloge += dt * etat.vitesse;
     etat.attente = false;
     const debutT = etat.jetons[etat.debut].debut;

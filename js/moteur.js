@@ -240,6 +240,13 @@
         }
         this.emettre({ type: "niveau", db, crete });
       }
+      // Activité de la voix, à chaque bloc (~43 ms) : le suivi sait tout de suite si tu parles, sans attendre Chrome.
+      if (this.session && !this.demo) {
+        const c = this.canal === -1 ? -1 : Math.min(Math.max(0, this.canal), canaux.length - 1);
+        let s = 0, m = 0;
+        canaux.forEach((d, k) => { if (c !== -1 && k !== c) return; for (let i = 0; i < n; i++) s += d[i] * d[i]; m += n; });
+        this.emettre({ type: "activite", db: 20 * Math.log10(Math.sqrt(s / Math.max(1, m)) + 1e-9) });
+      }
       if (this.enregistre && this.morceaux) {
         let mono;
         if (this.canal === -1 && canaux.length > 1) {
@@ -365,7 +372,7 @@
     lancer(session, script, debut, tempo) {
       this.actif = true;
       const J = script.jetons;
-      let i = debut, t = performance.now() + 3000, tampon = [], repris = false;
+      let i = debut, t = performance.now() + 3000, tampon = [], repris = false, envoi = 0;
       // Touche R : le lecteur fantôme relit depuis la phrase demandée, et l'hypothèse continue (comme Chrome).
       this.reprendre = (jeton) => { i = jeton; t = performance.now() + 700; };
       const pas = () => {
@@ -376,7 +383,10 @@
         const j = J[i];
         const duree = Math.max(0.12, j.syl * 60 / (tempo * 1.08 * 1.6)) + j.p * 0.9;
         t = maintenant + duree * 1000 * (0.85 + Math.random() * 0.3);
-        if (j.n.length) { tampon.push(j.n.join(" ")); session.partiel(tampon.join(" ")); }
+        if (j.n.length) {
+          tampon.push(j.n.join(" "));
+          if (maintenant >= envoi) { session.partiel(tampon.join(" ")); envoi = maintenant + 300 + Math.random() * 600; }   // par paquets, comme Chrome
+        }
         const ph = script.phrases[j.s];
         if (!repris && ph && j.i === ph.fin && j.s === 3) {   // simule une erreur : on relit la phrase
           repris = true; session.final(tampon.join(" ")); tampon = []; i = ph.debut; t += 700; this.minuteur = setTimeout(pas, 50); return;
