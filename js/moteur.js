@@ -66,6 +66,10 @@
       this.evenements = [{ t: 0, type: "debut", jeton: debut }];
       this.occurrences = new Map();
       this.finales = [];          // [t, texte] : ce que la reconnaissance a entendu, pour le réalisateur IA
+      // [t, jeton visé, mots nouveaux] : chaque fois que Chrome ajoute des mots à son hypothèse, à l'heure où ils
+      // arrivent (sans retirer son retard). Comparé aux temps exacts du recalage, ça mesure le retard de Chrome
+      // et les mots qu'il rate (diagnostic, rangé dans le bilan).
+      this.partiels = [];
       this.dernierEmis = -1; this.finPrecedente = 0;
       this.tMots = []; this.vus = 0;   // heure d'apparition de chaque mot dans l'hypothèse en cours
       this.ignorer = 0; this.dernierPartiel = "";   // après un R : mots de l'hypothèse déjà comptés
@@ -123,13 +127,16 @@
       const tous = texte.split(/\s+/).filter(Boolean);
       const t = Math.max(this.finPrecedente, this.secondes() - LATENCE_RECO);
       for (let k = this.vus; k < tous.length; k++) this.tMots[k] = t;
+      const nouveaux = tous.slice(Math.max(this.vus, this.ignorer)).join(" ");
       this.vus = tous.length;
       this.dernierPartiel = texte;
       // Après un R, l'hypothèse de Chrome contient encore les mots dits avant : seuls les suivants comptent.
       const suite = tous.slice(this.ignorer).join(" ");
       if (!suite) return;
       this.m.emettre({ type: "entendu", texte: suite, final: false });   // avant la position : les mots vont dans la bonne phrase
-      this.emettrePosition(this.aligneur.simuler(suite), false);
+      const vise = this.aligneur.simuler(suite);
+      if (nouveaux) this.partiels.push([Math.round(this.secondes() * 1000) / 1000, vise, nouveaux]);
+      this.emettrePosition(vise, false);
     }
     // Temps approximatifs des mots d'un résultat final : fin d'un mot = heure de son apparition dans
     // l'hypothèse ; les mots apparus ensemble se partagent l'intervalle ; les autres sont répartis avant la fin.
@@ -206,6 +213,7 @@
         evenements: this.evenements,
         coupes_forcees: this.coupesForcees,
         entendu: this.finales,
+        partiels: this.partiels,
         jetons: J.filter((j) => this.occurrences.has(j.i))
           .map((j) => ({ i: j.i, t: j.t, s: j.s, occurrences: this.occurrences.get(j.i) })),
       };

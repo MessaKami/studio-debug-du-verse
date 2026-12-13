@@ -71,6 +71,16 @@ main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px
 .annonce.sous, .jeu.sous { top: 130px; font-size: 13px; padding: 2px 6px; border-radius: 3px; }
 .annonce.dessus, .jeu.dessus { top: 27px; font-size: 16px; padding: 3px 8px; border-radius: 4px; }
 .annonce.dessus::after { content: " ▸"; }   /* elle vaut pour la phrase qui suit */
+/* Le ton de la phrase qui vient : fixe au-dessus de la barre, quelques secondes avant (il ne défile pas, un coup d'œil
+   suffit) ; la jauge se vide jusqu'au début de la phrase. */
+.annonce-bande { position: absolute; top: 6px; left: calc(28% + 14px); max-width: calc(72% - 28px); z-index: 3;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #f3d58f; color: #5c3b00;
+  border-radius: 6px; padding: 5px 12px 9px; font: italic 600 19px/1.2 "Segoe UI", sans-serif;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+.annonce-bande::before { content: "Phrase suivante ▸ "; font-style: normal; font-weight: 700; }
+.annonce-bande[hidden] { display: none; }
+.annonce-bande i { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; background: #b07a12;
+  transform-origin: left; }
 .barre-synchro { position: absolute; top: 0; bottom: 0; left: 28%; width: 3px; background: #e5534b;
   box-shadow: 0 0 8px rgba(229, 83, 75, .7); }
 /* Pause (Espace) et fin de partie : la bande est voilée, on choisit la suite. */
@@ -194,6 +204,7 @@ dialog select { max-width: none; }
 .cabine .annonce, .cabine .jeu { top: 99px; font-size: 30px; }
 .cabine .annonce.sous, .cabine .jeu.sous { top: 182px; font-size: 16px; }
 .cabine .annonce.dessus, .cabine .jeu.dessus { top: 34px; font-size: 22px; }
+.cabine .annonce-bande { top: 8px; font-size: 26px; }
 .cabine .phrase-courante { font-size: 36px; }
 
 /* Petits écrans (portable, tablette) : le panneau passe sous la scène. */

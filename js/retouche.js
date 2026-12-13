@@ -185,6 +185,7 @@
       occurrences: j.occurrences.filter(([d, f]) => !dedans(d, f)).map(([d, f]) => [r3(recaler(d, coupes)), r3(recaler(f, coupes))]) }))
       .filter((j) => j.occurrences.length);
     if (bilan.trace) b.trace = bilan.trace.map((l) => [r3(recaler(l[0], coupes)), ...l.slice(1)]);
+    if (bilan.partiels) b.partiels = bilan.partiels.map((l) => [r3(recaler(l[0], coupes)), ...l.slice(1)]);
     b.coupes_reprises = coupes.map(([a, c]) => [r3(a), r3(c)]);   // dans le temps de la prise brute
     return b;
   }

@@ -50,9 +50,11 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
   passer à la partie suivante (`Espace`), de refaire la dernière phrase (`R`) ou toute la partie (`P`), ou de
   terminer (`T`). La prise reste un seul fichier : les pauses n'y sont pas, les essais refaits en sont retirés.
   Si tu avais déjà commencé la partie suivante avant la pause, elle repart de son début.
-- **Le ton s'annonce avant la phrase** : en mode voix, l'étiquette ambre (`[TON: …]`, `[TEMPO: …]`) finit juste
-  avant la phrase concernée, avec une flèche ▸, au-dessus de la fin de la phrase d'avant. Tu la vois venir et tu
-  changes de ton avant de commencer.
+- **Le ton s'annonce bien avant la phrase** : l'étiquette ambre « Phrase suivante ▸ … » (`[TON: …]`, `[TEMPO: …]`)
+  apparaît fixe, juste au-dessus de la barre rouge, environ 6 secondes de bande avant la phrase concernée (une
+  quinzaine de mots à 175). Elle ne défile pas, et sa jauge se vide jusqu'au début de la phrase. Avant le 13/12,
+  elle défilait avec le texte et n'arrivait sous tes yeux qu'à la fin de la phrase d'avant, trop tard pour changer
+  de ton.
 - **Le texte suit ta voix** (par défaut depuis le 12/12) : comme les prompteurs à suivi vocal (PromptSmart et
   les autres), le texte avance quand tu parles et t'attend quand tu t'arrêtes. Aucun tempo imposé, aucune note
   « trop vite » : prends le temps de lire la phrase avant de la dire, et fais tes pauses où tu veux.
@@ -76,8 +78,8 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
   - **ton tempo** s'affiche pendant la prise. À la fin, si tu lisais à un autre tempo que la bande, le bouton
     **Adopter mon tempo** la règle sur ta vitesse. Le tempo par défaut est 175.
 - **Le ton, le tempo et les gestes** s'annoncent à l'avance, dans des pastilles que tu ne lis pas (le suivi les ignore) :
-  - `[TON: sérieux, tu ralentis]` et `[TEMPO: lent]` (ou `vite`, `rapide`, `très lent`, `normal`, `-10%`) : pastille
-    ambre sur la bande, et « Phrase suivante : … » sous la phrase en cours, pour changer de ton
+  - `[TON: sérieux, tu ralentis]` et `[TEMPO: lent]` (ou `vite`, `rapide`, `très lent`, `normal`, `-10%`) : étiquette
+    ambre fixe au-dessus de la barre (voir plus haut), et « Phrase suivante : … » sous la phrase en cours, pour changer de ton
     avant de commencer. Le ton reste affiché au-dessus de la phrase jusqu'à la balise suivante ;
   - `[JEU: soupir]` au milieu d'une phrase : pastille violette à l'endroit du geste, sur la bande et dans la phrase ;
   - quand le texte suit ta voix, les pastilles sont **au-dessus des mots**, jamais dans la ligne : avant, la bande
@@ -188,7 +190,7 @@ Les deux lisent les mêmes scripts et écrivent des prises au même format.
 - Si la reconnaissance entend mal les un ou deux derniers mots d'une phrase, la phrase compte quand même comme dite :
   le texte n'attend plus un mot qu'elle n'entendra jamais.
 - Après une prise, le studio signale si le son a saturé (échantillons au maximum numérique) : baisse alors le gain
-  de sortie de ton préampli. Le bilan rangé dans le WAV garde aussi l'état de la bande toutes les 0,5 s (`trace`).
+  de sortie de ton préampli. Le bilan rangé dans le WAV garde aussi l'état de la bande toutes les 0,25 s (`trace` : position, vitesse, et si le micro t'entend parler) et chaque mot que Chrome ajoute, à l'heure où il arrive (`partiels`). Après le recalage, on voit ainsi de combien Chrome te suit en retard et quels mots il rate.
 
 ## Pour le dev
 

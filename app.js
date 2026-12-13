@@ -16,6 +16,7 @@ const RYTHME_MIN = 0.85, RYTHME_MAX = 1.35;   // pendant la prise, la bande appr
 // Mode « le texte suit ma voix » (comme les prompteurs à suivi vocal) : pas de tempo imposé, le texte avance
 // quand tu parles et s'arrête quand tu t'arrêtes. Le calcul est dans js/suivi.js.
 const VOIX_LISSAGE = 3;     // la vitesse de la bande rejoint celle demandée en 1/3 s environ
+const AVANCE_ANNONCE = 6;   // s sur le plan de la bande (≈ 17 mots à 175) : le ton de la phrase qui vient s'affiche tant d'avance
 const TEMPO_MIN = 110, TEMPO_MAX = 240;
 
 const $ = (id) => document.getElementById(id);
@@ -28,7 +29,7 @@ const etat = {
   voix: localStorage.getItem("voix") !== "0",       // le texte suit ta voix, sans tempo (par défaut depuis le 12/12)
   vitesse: 1, tempos: [], dernierEchantillon: 0,
   rythme: 1,             // vitesse de croisière apprise pendant la prise : ton tempo / tempo de la bande
-  trace: [], derniereTrace: 0,   // état de la bande toutes les 0,5 s, rangé dans le bilan (diagnostic)
+  trace: [], derniereTrace: 0,   // état de la bande toutes les 0,25 s, rangé dans le bilan (diagnostic)
   court: false,          // la bande défile (prise ou répétition en cours)
   horloge: 0,            // temps cible courant sur la bande (s)
   debut: 0,              // jeton de départ de la prochaine prise
@@ -103,6 +104,14 @@ function xDe(t) {
   const t1 = dernier ? etat.duree : J[bas + 1].debut, x1 = dernier ? etat.xFin : X[bas + 1];
   if (t >= t1) return x1 + (t - t1) * PPS;
   return X[bas] + (x1 - X[bas]) * (t - J[bas].debut) / Math.max(1e-6, t1 - J[bas].debut);
+}
+// Le mot sous la barre quand la bande est en t (pour la trace).
+function jetonSous(t) {
+  const J = etat.jetons;
+  let bas = 0, haut = J.length - 1;
+  if (haut < 0 || t < J[0].debut) return 0;
+  while (bas < haut) { const m = (bas + haut + 1) >> 1; if (J[m].debut <= t) bas = m; else haut = m - 1; }
+  return bas;
 }
 function tempsLecteur() {
   const J = etat.jetons;
@@ -258,7 +267,9 @@ function pastillesBande() {
     if (!res.has(k)) res.set(k, []);
     res.get(k)[annonce ? "unshift" : "push"]({ el, annonce });
   };
-  for (let k = 0; k < J.length; k++) {
+  // Le ton et le tempo de la phrase qui vient sont dans l'étiquette fixe au-dessus de la barre (majAnnonceBande).
+  // Sur la bande rythmo, on les garde aussi dessous, à l'endroit du changement.
+  if (!etat.voix) for (let k = 0; k < J.length; k++) {
     const a = annoncesAvant(k);
     if (a.length) ajouter(k, "annonce", a.join(" · "), true);
   }
@@ -269,6 +280,7 @@ function pastillesBande() {
 function construireBande() {
   const piste = $("piste");
   piste.innerHTML = "";
+  etat.annonceBande = -1;
   etat.spans = [];
   const J = etat.jetons;
   for (const j of J) {
@@ -297,9 +309,8 @@ function construireBande() {
     etat.xs = J.map((j, i) => {
       blocs[i] = x;
       const ici = x;
-      // L'annonce (ton, tempo) finit juste avant la phrase, au-dessus de la fin de la précédente : tu la vois venir
-      // et tu changes de ton avant de commencer (le 12/12, posée sur la phrase, elle arrivait trop tard).
-      // Le geste reste au-dessus du mot où il se fait.
+      // Le geste reste au-dessus du mot où il se fait. Le ton de la phrase qui vient n'est plus sur la bande : il
+      // n'arrivait sous tes yeux qu'à la fin de la phrase d'avant (13/12), il est dans l'étiquette fixe.
       let px = ici;
       for (const p of pastilles.get(i) || []) {
         if (p.annonce) { p.el.style.left = `${ici - largeurPastille.get(p.el) - 22}px`; continue; }
@@ -959,10 +970,13 @@ function majTempo(dt) {
   }
 
   const maintenant = performance.now() / 1000;
-  if (maintenant - etat.derniereTrace >= 0.5) {   // [t, horloge, jeton lu, vitesse, attente]
+  if (maintenant - etat.derniereTrace >= 0.25) {
+    // [t, horloge, jeton lu (Chrome), vitesse, attente, micro : tu parles (1/0, -1 sans micro), mot sous la barre]
     etat.derniereTrace = maintenant;
-    etat.trace.push([Math.round((maintenant - etat.debutReel) * 10) / 10, Math.round(etat.horloge * 10) / 10,
-      etat.lecteur, Math.round(etat.vitesse * 100) / 100, etat.attente ? 1 : 0]);
+    const sv = etat.suiviVoix;
+    etat.trace.push([Math.round((maintenant - etat.debutReel) * 100) / 100, Math.round(etat.horloge * 100) / 100,
+      etat.lecteur, Math.round(etat.vitesse * 100) / 100, etat.attente ? 1 : 0, sv && sv.avecNiveau ? (sv.parle ? 1 : 0) : -1,
+      jetonSous(etat.horloge)]);
   }
   etat.historique = etat.historique.filter(([t]) => maintenant - t <= FENETRE_DEBIT);
   if (etat.historique.length >= 2) {
@@ -1021,7 +1035,33 @@ function image(maintenant) {
   }
   const barre = $("bande").clientWidth * POS_BARRE;
   $("piste").style.transform = `translateX(${(barre - xDe(etat.horloge)).toFixed(1)}px)`;
+  majAnnonceBande();
   requestAnimationFrame(image);
+}
+
+// Le ton (et le tempo) de la phrase qui vient, fixe au-dessus de la barre, dès AVANCE_ANNONCE s avant elle sur le plan
+// de la bande, avec une jauge qui se vide jusqu'à son début. Posée sur la bande, l'étiquette défilait et n'arrivait
+// sous tes yeux qu'à la fin de la phrase d'avant : pas le temps de changer de ton (prise du 13/12, 18 h 31).
+function majAnnonceBande() {
+  const J = etat.jetons, el = $("annonce-bande");
+  let k = -1;
+  for (const r of etat.reperes) {
+    if (!ANNONCES.has(r.type) || r.avant >= J.length) continue;
+    const reste = J[r.avant].debut - etat.horloge;
+    if (reste > -0.4 && reste <= AVANCE_ANNONCE && (k < 0 || r.avant < k)) k = r.avant;
+  }
+  if (k < 0) {
+    if (!el.hidden) el.hidden = true;
+    etat.annonceBande = -1;
+    return;
+  }
+  if (etat.annonceBande !== k) {
+    etat.annonceBande = k;
+    $("annonce-bande-texte").textContent = annoncesAvant(k).join(" · ");
+    el.hidden = false;
+  }
+  const part = Math.max(0, Math.min(1, (J[k].debut - etat.horloge) / AVANCE_ANNONCE));
+  $("annonce-bande-reste").style.transform = `scaleX(${part.toFixed(3)})`;
 }
 
 // ---------------------------------------------------------------- événements
