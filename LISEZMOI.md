@@ -150,7 +150,8 @@ cd E:\StarCitizen\prompteur
 .venv\Scripts\python.exe exporter_montage.py ..\videos\2026-12-alpha-5-0-ptu\prises\prise-AAAAMMJJ-HHMMSS.json
 ```
 
-- `recaler_prise.py` réécoute le WAV avec Vosk, hors ligne, et récupère le temps exact de chaque mot.
+- `recaler_prise.py` réécoute le WAV hors ligne, avec Cohere Transcribe 2 sur la carte graphique (chargé le temps
+  de l'écoute, puis libéré ; Vosk si la carte est occupée), et récupère le temps exact de chaque mot.
 - Prise téléchargée (un WAV sans JSON) : donne le WAV à la place du JSON, le JSON est créé à côté.
   `.venv\Scripts\python.exe recaler_prise.py "$env:USERPROFILE\Downloads\prise-AAAAMMJJ-HHMMSS.wav"`
   Pour un WAV d'avant cette version (sans bilan dedans), ajoute `--script` suivi du chemin du script lu.
