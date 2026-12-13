@@ -70,8 +70,45 @@
       this.tMots = []; this.vus = 0;   // heure d'apparition de chaque mot dans l'hypothèse en cours
       this.ignorer = 0; this.dernierPartiel = "";   // après un R : mots de l'hypothèse déjà comptés
       this.commence = new Date();
+      this.pauseDebut = null;     // pendant une pause, l'horloge de la prise s'arrête : ses temps restent ceux du WAV
+      this.debutPartie = 0;       // début de la partie en cours, dans le temps du WAV (pour « Refaire cette partie »)
+      this.coupesForcees = [];    // parties refaites : [début, fin] à retirer du WAV
     }
-    secondes() { return (performance.now() - this.t0) / 1000; }
+    secondes() { return ((this.pauseDebut != null ? this.pauseDebut : performance.now()) - this.t0) / 1000; }
+    // Pause : ce qui a été dit jusque-là compte tout de suite, puis l'écoute repart à zéro au retour.
+    pause() {
+      if (this.pauseDebut != null) return;
+      const tous = this.dernierPartiel.split(/\s+/).filter(Boolean);
+      if (tous.length > this.ignorer) {
+        const bilan = this.integrer(tous.slice(this.ignorer), this.ignorer);
+        this.emettrePosition(bilan.jeton, true, bilan.retour, bilan.cible);
+      }
+      this.ecouteNeuve();
+      this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "pause" });
+      this.pauseDebut = performance.now();
+    }
+    reprendre() {
+      if (this.pauseDebut == null) return;
+      this.t0 += performance.now() - this.pauseDebut;
+      this.pauseDebut = null;
+      this.ecouteNeuve();
+      this.evenements.push({ t: Math.round(this.secondes() * 1000) / 1000, type: "suite" });
+    }
+    marquerPartie(jeton) {
+      this.debutPartie = this.secondes();
+      this.evenements.push({ t: Math.round(this.debutPartie * 1000) / 1000, type: "partie", jeton });
+    }
+    // Refaire toute la partie : ce qui a été enregistré depuis son début sera retiré du WAV.
+    refairePartie(jeton) {
+      const t = this.secondes(), r3 = (x) => Math.round(x * 1000) / 1000;
+      if (t - this.debutPartie > 0.05) this.coupesForcees.push([r3(this.debutPartie), r3(t)]);
+      this.evenements.push({ t: r3(t), type: "reprise", jeton, partie: true });
+      this.debutPartie = t;
+      this.ecouteNeuve();
+      this.aligneur.placer(jeton);
+      this.dernierEmis = -1;
+      this.emettrePosition(this.aligneur.jetonSuivant(), true, true, jeton);
+    }
     // `cible` : pour une reprise, un jeton de la phrase relue (la position, elle, peut être plus loin).
     emettrePosition(jeton, ferme, retour = false, cible = null) {
       if (jeton !== this.dernierEmis || retour || ferme) {   // une position définitive passe toujours (suivi des phrases)
@@ -167,6 +204,7 @@
         moteur: "studio-navigateur (Web Speech)",
         horodatage: "approximatif : lancer prompteur/recaler_prise.py (sur le JSON ou sur le WAV) avant exporter_montage.py",
         evenements: this.evenements,
+        coupes_forcees: this.coupesForcees,
         entendu: this.finales,
         jetons: J.filter((j) => this.occurrences.has(j.i))
           .map((j) => ({ i: j.i, t: j.t, s: j.s, occurrences: this.occurrences.get(j.i) })),
@@ -182,6 +220,7 @@
       this.ctx = null; this.flux = null; this.canal = 0;
       this.morceaux = null; this.enregistre = false; this.dernierNiveau = 0;
       this.demo = null;
+      this.enPause = false; this.fonduEntree = 0;
     }
 
     static recoDisponible() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
@@ -241,13 +280,13 @@
         this.emettre({ type: "niveau", db, crete });
       }
       // Activité de la voix, à chaque bloc (~43 ms) : le suivi sait tout de suite si tu parles, sans attendre Chrome.
-      if (this.session && !this.demo) {
+      if (this.session && !this.demo && !this.enPause) {
         const c = this.canal === -1 ? -1 : Math.min(Math.max(0, this.canal), canaux.length - 1);
         let s = 0, m = 0;
         canaux.forEach((d, k) => { if (c !== -1 && k !== c) return; for (let i = 0; i < n; i++) s += d[i] * d[i]; m += n; });
         this.emettre({ type: "activite", db: 20 * Math.log10(Math.sqrt(s / Math.max(1, m)) + 1e-9) });
       }
-      if (this.enregistre && this.morceaux) {
+      if (this.enregistre && this.morceaux && !this.enPause) {
         let mono;
         if (this.canal === -1 && canaux.length > 1) {
           mono = new Float32Array(n);
@@ -258,7 +297,44 @@
           if (a > this.crete) this.crete = a;
           if (a >= 0.999) this.satures++;
         }
+        if (this.fonduEntree) {   // reprise après une pause : 10 ms de fondu d'entrée au raccord
+          const g = Math.min(this.fonduEntree, n);
+          for (let i = 0; i < g; i++) mono[i] *= i / this.fonduEntree;
+          this.fonduEntree = 0;
+        }
         this.morceaux.push(mono);
+      }
+    }
+
+    // Pause de la prise : plus rien n'est enregistré ni écouté. Le raccord a un fondu de 10 ms de chaque côté.
+    pause() {
+      if (!this.session || this.enPause) return;
+      this.session.pause();
+      this.enPause = true;
+      if (this.demo) { this.demo.suspendu = true; if (this.demo.vider) this.demo.vider(); return; }
+      const g = Math.round(0.01 * (this.ctx ? this.ctx.sampleRate : 48000));
+      const dernier = this.morceaux && this.morceaux[this.morceaux.length - 1];
+      if (dernier) { const k = Math.min(g, dernier.length); for (let i = 0; i < k; i++) dernier[dernier.length - k + i] *= 1 - (i + 1) / k; }
+      this.recoActive = false;
+      if (this.reco) try { this.reco.abort(); } catch (_) {}   // abort et non stop : rien de ce qui a été dit n'arrive en double
+      this.reco = null;
+    }
+    async reprendre() {
+      if (!this.session || !this.enPause) return;
+      this.session.reprendre();
+      this.enPause = false;
+      if (this.demo) { this.demo.suspendu = false; return; }
+      this.fonduEntree = Math.round(0.01 * (this.ctx ? this.ctx.sampleRate : 48000));
+      if (Moteur.recoDisponible()) await this.demarrerReco();
+    }
+    marquerPartie(jeton) { if (this.session) this.session.marquerPartie(jeton); }
+    refairePartie(jeton) {
+      if (!this.session) return;
+      this.session.refairePartie(jeton);
+      if (this.demo) { if (this.demo.vider) this.demo.vider(); if (this.demo.reprendre) this.demo.reprendre(jeton); return; }
+      if (this.reco && !this.enPause) {   // comme pour R : la relecture repart d'une écoute neuve
+        this.coupeJusqua = performance.now() + 1500;
+        try { this.reco.abort(); } catch (_) { this.coupeJusqua = 0; }
       }
     }
 
@@ -271,7 +347,7 @@
         if (SR.available && (await SR.available({ langs: ["fr-FR"], processLocally: true })) === "available") r.processLocally = true;
       } catch (_) { /* ancienne version : reconnaissance en ligne */ }
       r.onresult = (e) => {
-        if (!this.session || performance.now() < this.coupeJusqua) return;   // écoute coupée par un R
+        if (!this.session || this.enPause || performance.now() < this.coupeJusqua) return;   // écoute coupée par un R ou une pause
         let interim = "";
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const texte = e.results[i][0].transcript.trim();
@@ -341,7 +417,7 @@
       const frequence = this.ctx ? this.ctx.sampleRate : 48000;
       let audio = this.morceaux && this.morceaux.length ? this.morceaux : null;
       const duree = audio ? audio.reduce((a, m) => a + m.length, 0) / frequence : s.secondes();
-      this.morceaux = null; this.enregistre = false;
+      this.morceaux = null; this.enregistre = false; this.enPause = false; this.fonduEntree = 0;
       let bilan = Object.assign(s.terminer(audio ? `${nom}.wav` : null, frequence, duree), extra);
       if (audio) Object.assign(bilan, { saturations: this.satures, crete_dbfs: Math.round(200 * Math.log10(this.crete + 1e-9)) / 10, capture: this.capture });
       // Lectures abandonnées avec R : retirées du WAV (voir retouche.js), gardées à part dans le bloc « ddvr ».
@@ -375,8 +451,10 @@
       let i = debut, t = performance.now() + 3000, tampon = [], repris = false, envoi = 0;
       // Touche R : le lecteur fantôme relit depuis la phrase demandée, et l'hypothèse continue (comme Chrome).
       this.reprendre = (jeton) => { i = jeton; t = performance.now() + 700; };
+      this.vider = () => { tampon = []; };   // pause ou partie refaite : l'écoute repart à zéro
       const pas = () => {
         if (!this.actif) return;
+        if (this.suspendu) { t = performance.now() + 500; this.minuteur = setTimeout(pas, 50); return; }
         const maintenant = performance.now();
         if (maintenant < t) { this.minuteur = setTimeout(pas, 50); return; }
         if (i >= J.length) { if (tampon.length) session.final(tampon.join(" ")); return; }

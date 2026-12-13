@@ -36,6 +36,8 @@ const etat = {
   ecartLisse: 0, attente: false,
   historique: [], debutReel: 0,
   derniereReprise: null, // phrase recommencée avec R, tant que tu ne l'as pas finie
+  pause: null,           // prise en pause : { partie } à la fin d'une partie, { partie: null } avec Espace
+  pauseDepuis: 0, partieEnAttente: null,
   spans: [], phraseAffichee: -1, spansPhrase: [],
   xs: [], xFin: 0,       // position de chaque mot sur la bande (px)
   alias: [],             // ce que Chrome écrit quand tu dis les noms du jeu (profil de voix)
@@ -295,8 +297,14 @@ function construireBande() {
     etat.xs = J.map((j, i) => {
       blocs[i] = x;
       const ici = x;
-      let px = ici;   // au-dessus du mot où elles s'appliquent : l'annonce au-dessus du début de la phrase
-      for (const p of pastilles.get(i) || []) { p.el.style.left = `${px}px`; px += largeurPastille.get(p.el) + 8; }
+      // L'annonce (ton, tempo) finit juste avant la phrase, au-dessus de la fin de la précédente : tu la vois venir
+      // et tu changes de ton avant de commencer (le 12/12, posée sur la phrase, elle arrivait trop tard).
+      // Le geste reste au-dessus du mot où il se fait.
+      let px = ici;
+      for (const p of pastilles.get(i) || []) {
+        if (p.annonce) { p.el.style.left = `${ici - largeurPastille.get(p.el) - 22}px`; continue; }
+        p.el.style.left = `${px}px`; px += largeurPastille.get(p.el) + 8;
+      }
       x += largeurs[i] + taille * 0.3 + (j.pause >= 0.35 ? taille * (0.6 + Math.min(j.pause, 1.5)) : 0);
       return ici;
     });
@@ -417,6 +425,16 @@ function positionLecteur(jeton, retour, ferme, cible) {
     const t = performance.now() / 1000;
     if (retour) etat.suiviVoix.repartir(nouveau, t); else etat.suiviVoix.recu(nouveau, t);
   }
+  if (retour) etat.partieEnAttente = null;
+  else if (nouveau > ancien && nouveau < J.length && !etat.pause) {
+    const partie = chapitreDe(ancien);
+    if (chapitreDe(nouveau) > partie) {   // tu viens de finir une partie
+      if ($("par-partie").checked) finDePartie(partie, 0.4, 4000);
+      else moteur.marquerPartie(nouveau);   // « Refaire cette partie » repartira d'ici
+    } else if ($("par-partie").checked && etat.suiviVoix && etat.suiviVoix.avecNiveau && nouveau === finDeChapitre(partie)) {
+      finDePartie(partie, 1.2, Infinity);   // reste le dernier mot : s'il n'est pas reconnu, ton silence suffit
+    }
+  }
   if (etat.derniereReprise != null && nouveau > etat.phrases[J[etat.derniereReprise].s].fin + 1) etat.derniereReprise = null;
   if (nouveau > ancien) {
     for (let i = ancien; i < nouveau; i++) etat.spans[i] && etat.spans[i].classList.add("dit");
@@ -510,22 +528,29 @@ function terminerPhrase(k, t0, t1, mots, sansNote) {
   if (!sansNote && $("ia-direct").checked) Realisateur.phraseTerminee(info);
 }
 
+// La phrase que R recommence. En pause de fin de partie : la dernière phrase de cette partie.
+function ciblePhrase() {
+  const J = etat.jetons;
+  if (etat.court && etat.pause && etat.pause.partie != null) {
+    const der = etat.phrases.filter((ph) => ph.chapitre === etat.pause.partie).pop();
+    if (der) return der.debut;
+  }
+  const idx = Math.min(etat.lecteur, J.length - 1);
+  const derniere = etat.derniereReprise;
+  if (etat.court && derniere != null && idx <= etat.phrases[J[derniere].s].fin) {
+    return derniere;   // R encore sur la même phrase : on la recommence, on ne recule pas d'une phrase
+  }
+  let ph = etat.phrases[J[idx].s];
+  if (ph && idx - ph.debut < 2 && ph.i > 0) ph = etat.phrases[ph.i - 1];   // phrase tout juste finie
+  return ph ? ph.debut : idx;
+}
+
 function reprise(jetonForce) {
   const J = etat.jetons;
   if (!J.length) return;
-  let cible = jetonForce;
-  if (cible == null) {
-    const idx = Math.min(etat.lecteur, J.length - 1);
-    const derniere = etat.derniereReprise;
-    if (etat.court && derniere != null && idx <= etat.phrases[J[derniere].s].fin) {
-      cible = derniere;   // R encore sur la même phrase : on la recommence, on ne recule pas d'une phrase
-    } else {
-      let ph = etat.phrases[J[idx].s];
-      if (ph && idx - ph.debut < 2 && ph.i > 0) ph = etat.phrases[ph.i - 1];   // phrase tout juste finie
-      cible = ph ? ph.debut : idx;
-    }
-  }
+  const cible = jetonForce != null ? jetonForce : ciblePhrase();
   if (!etat.court) { placer(cible); return; }
+  etat.partieEnAttente = null;
   etat.derniereReprise = cible;
   moteur.reprise(cible);
   etat.lecteur = cible;
@@ -535,6 +560,99 @@ function reprise(jetonForce) {
   etat.historique = [];   // ton tempo se remesure après la reprise (le retour en arrière le fausserait)
   marquerDits(cible);
   majPhrase(true);
+}
+
+// ---------------------------------------------------------------- pause et parties
+// Espace met la prise en pause : rien n'est enregistré, la bande s'arrête, la prise continue au retour.
+// Avec « Pause à chaque partie », la prise se met en pause toute seule à la fin de chaque partie (## du script) :
+// tu passes à la suivante (Espace), tu refais la dernière phrase (R) ou toute la partie (P). Refaire une partie
+// retire de la prise tout l'essai raté, de son début jusqu'à la touche P.
+function chapitreDe(jeton) {
+  const J = etat.jetons;
+  const ph = etat.phrases[J[Math.min(Math.max(0, jeton), J.length - 1)].s];
+  return ph ? ph.chapitre : 0;
+}
+function finDeChapitre(n) {
+  const der = etat.phrases.filter((ph) => ph.chapitre === n).pop();
+  return der ? der.fin : -1;
+}
+function partieARefaire() {
+  return etat.pause && etat.pause.partie != null ? etat.pause.partie : chapitreDe(etat.lecteur);
+}
+// Fin de partie : on attend que tu te sois tu `silence` secondes (`max` ms au plus) avant de mettre en pause.
+function finDePartie(partie, silence, max) {
+  const deja = etat.partieEnAttente;
+  if (deja && deja.partie === partie && deja.silence <= silence) return;
+  const attente = { partie, silence };
+  etat.partieEnAttente = attente;
+  const t0 = performance.now();
+  const attendre = () => {
+    if (!etat.court || etat.pause || etat.partieEnAttente !== attente) return;
+    const sv = etat.suiviVoix;
+    const parle = sv && sv.avecNiveau && performance.now() / 1000 - sv.tSon < silence;
+    if (parle && performance.now() - t0 < max) { setTimeout(attendre, 100); return; }
+    mettreEnPause(partie);
+  };
+  setTimeout(attendre, 700);
+}
+function mettreEnPause(partie = null) {
+  if (!etat.court || etat.pause) return;
+  etat.pause = { partie };
+  etat.partieEnAttente = null;
+  etat.pauseDepuis = performance.now() / 1000;
+  moteur.pause();
+  afficherPause();
+}
+function continuer() {
+  if (!etat.court || !etat.pause) return;
+  const p = etat.pause, t = performance.now() / 1000;
+  etat.pause = null;
+  etat.debutReel += t - etat.pauseDepuis;   // le chrono ne compte pas la pause
+  // Fin de partie suivie de « Partie suivante » : la nouvelle partie commence ici. Si tu l'avais déjà entamée
+  // avant la pause, elle repart de son début (le bout déjà dit sera retiré comme une phrase reprise avec R).
+  const n = chapitreDe(etat.lecteur), c = etat.chapitres[n];
+  if (p.partie != null && n !== p.partie && c) {
+    if (etat.lecteur > c.debut) reprise(c.debut);
+    moteur.marquerPartie(c.debut);
+  }
+  moteur.reprendre();
+  etat.historique = []; etat.ecartLisse = 0;
+  if (etat.suiviVoix) etat.suiviVoix.repartir(etat.lecteur, t);
+  afficherPause();
+}
+function refairePartie() {
+  if (!etat.court || !etat.jetons.length) return;
+  const J = etat.jetons, n = partieARefaire(), c = etat.chapitres[n];
+  if (!c) return;
+  const cible = chapitreDe(etat.debut) === n ? Math.max(c.debut, etat.debut) : c.debut;   // prise commencée en cours de partie
+  etat.partieEnAttente = null;
+  etat.derniereReprise = null;
+  moteur.refairePartie(cible);
+  etat.lecteur = cible;
+  if (etat.suiviVoix) etat.suiviVoix.repartir(cible, performance.now() / 1000);
+  etat.horloge = J[cible].debut - 1.5;
+  etat.ecartLisse = 0;
+  etat.historique = [];
+  marquerDits(cible);
+  majPhrase(true);
+  toast(`Je repars du début de « ${c.titre} » : l'essai raté sera retiré de la prise`);
+  if (etat.pause) continuer();
+}
+function afficherPause() {
+  const p = etat.pause, J = etat.jetons;
+  if (etat.court) $("demarrer").innerHTML = p ? "▶ Continuer <kbd>Espace</kbd>" : "⏸ Pause <kbd>Espace</kbd>";
+  $("panneau-pause").hidden = !p;
+  if (!p || !J.length) return;
+  const finie = p.partie != null ? etat.chapitres[p.partie] : null;
+  const n = chapitreDe(etat.lecteur), suivante = finie && n !== p.partie ? etat.chapitres[n] : null;
+  $("titre-pause").textContent = finie ? `Fin de la partie « ${finie.titre} »` : "En pause : rien n'est enregistré";
+  $("pause-continuer").innerHTML = (suivante ? `▶ Partie suivante : « ${echapper(suivante.titre)} »` : "▶ Continuer") + " <kbd>Espace</kbd>";
+  const ph = etat.phrases[J[Math.min(ciblePhrase(), J.length - 1)].s];
+  $("pause-phrase").innerHTML = `↺ Refaire ${finie ? "la dernière phrase" : "la phrase"} <kbd>R</kbd>`;
+  $("pause-phrase-texte").textContent = ph ? `R refait : « ${ph.texte} »` : "";
+  const c = etat.chapitres[partieARefaire()];
+  $("pause-partie").innerHTML = `↺ Refaire « ${echapper(c ? c.titre : "cette partie")} » <kbd>P</kbd>`;
+  definirEtat("neutre", "En pause");
 }
 
 function sauterPhrase(sens) {
@@ -601,6 +719,7 @@ async function demarrer() {
   moteur.demo = demo ? new MoteurStudio.Demo() : null;
   etat.court = true;
   etat.derniereReprise = null;
+  etat.pause = null; etat.partieEnAttente = null;
   etat.lecteur = etat.debut;
   etat.ecartLisse = 0;
   etat.historique = [];
@@ -619,7 +738,8 @@ async function demarrer() {
   garderEcranAllume(true);
   const b = $("demarrer");
   b.classList.add("actif");
-  b.innerHTML = "■ Arrêter <kbd>Espace</kbd>";
+  b.innerHTML = "⏸ Pause <kbd>Espace</kbd>";
+  $("terminer").hidden = false;
   try {
     await moteur.demarrer({ script: { jetons: etat.jetons, phrases: etat.phrases, alias: etat.alias }, chemin: etat.chemin,
       debut: etat.debut, tempo: etat.tempo, enregistrer: $("enregistrer").checked && !demo, couper: $("couper").checked });
@@ -664,6 +784,9 @@ async function arreter() {
 
 function arreterLocal() {
   etat.court = false;
+  etat.pause = null; etat.partieEnAttente = null;
+  $("panneau-pause").hidden = true;
+  $("terminer").hidden = true;
   garderEcranAllume(false);
   const J = etat.jetons;
   if (J.length) {
@@ -879,7 +1002,7 @@ function image(maintenant) {
   // Pas de plafond serré : si le navigateur ralentit l'affichage, la bande doit rester calée sur le temps réel.
   const dt = Math.max(0, (maintenant - derniereImage) / 1000);
   derniereImage = maintenant;
-  if (etat.court && etat.jetons.length) {
+  if (etat.court && etat.jetons.length && !etat.pause) {
     // Suivi de la voix : la bande avance à ton rythme tant que tu parles (js/suivi.js), la vitesse est lissée.
     const v = vitesseBande();
     etat.vitesse = etat.voix && etat.horloge >= etat.jetons[etat.debut].debut ? etat.vitesse + (v - etat.vitesse) * Math.min(1, dt * VOIX_LISSAGE) : v;
@@ -955,8 +1078,15 @@ function brancher() {
   $("couper").onchange = (e) => { localStorage.setItem("couper", e.target.checked ? "1" : "0"); e.target.blur(); };
   $("montage").onchange = (e) => $("bande").classList.toggle("montrer-montage", e.target.checked);
   $("demo").onchange = (e) => { localStorage.setItem("demo", e.target.checked ? "1" : ""); e.target.blur(); };
-  $("demarrer").onclick = (e) => { e.currentTarget.blur(); etat.court ? arreter() : demarrer(); };
-  $("reprise").onclick = (e) => { e.currentTarget.blur(); reprise(); };
+  $("demarrer").onclick = (e) => { e.currentTarget.blur(); espace(); };
+  $("terminer").onclick = (e) => { e.currentTarget.blur(); arreter(); };
+  $("reprise").onclick = (e) => { e.currentTarget.blur(); reprise(); continuer(); };
+  $("pause-continuer").onclick = (e) => { e.currentTarget.blur(); continuer(); };
+  $("pause-phrase").onclick = (e) => { e.currentTarget.blur(); reprise(); continuer(); };
+  $("pause-partie").onclick = (e) => { e.currentTarget.blur(); refairePartie(); };
+  $("pause-terminer").onclick = (e) => { e.currentTarget.blur(); arreter(); };
+  $("par-partie").checked = localStorage.getItem("par-partie") !== "0";
+  $("par-partie").onchange = (e) => { localStorage.setItem("par-partie", e.target.checked ? "1" : "0"); e.target.blur(); };
   $("reecrire").onclick = (e) => { e.currentTarget.blur(); reecrire(); };
   $("debrief").onclick = (e) => { e.currentTarget.blur(); lancerDebrief(); };
   $("reglages-ia").onclick = (e) => { e.currentTarget.blur(); ouvrirReglagesIA(); };
@@ -999,8 +1129,10 @@ function brancher() {
     const cible = e.target;
     if ($("dialogue-ia").open || cible.tagName === "SELECT" || cible.tagName === "TEXTAREA"
       || (cible.tagName === "INPUT" && !["checkbox", "range"].includes(cible.type))) return;
-    if (e.code === "Space") { e.preventDefault(); etat.court ? arreter() : demarrer(); }
-    else if (e.key === "r" || e.key === "R") reprise();
+    if (e.code === "Space") { e.preventDefault(); espace(); }
+    else if (e.key === "r" || e.key === "R") { reprise(); continuer(); }
+    else if ((e.key === "p" || e.key === "P") && etat.court) refairePartie();
+    else if ((e.key === "t" || e.key === "T") && etat.court) arreter();
     else if (e.key === "e" || e.key === "E") reecrire();
     else if (e.key === "f" || e.key === "F") basculerCabine();
     else if (e.key === "ArrowRight" && !etat.court) sauterPhrase(1);
@@ -1023,6 +1155,13 @@ function brancher() {
     } catch (_) { /* fichier momentanément indisponible */ }
   }, 3000);
   window.addEventListener("focus", () => { if (!etat.court) chargerListe().catch(() => {}); });
+}
+
+// Espace : démarre la prise, la met en pause, la reprend. On la termine avec T ou « Terminer la prise ».
+function espace() {
+  if (!etat.court) demarrer();
+  else if (etat.pause) continuer();
+  else mettreEnPause();
 }
 
 // En mode « le texte suit ma voix », les réglages de la bande rythmo ne servent pas : on les grise.

@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icone.svg" type="image/svg+xml">
 <!-- ?v= : à changer à chaque mise en ligne, sinon Chrome peut resservir l'ancienne version (cache de 10 min) -->
-<link rel="stylesheet" href="style.css?v=20261213-1">
+<link rel="stylesheet" href="style.css?v=20261213-2">
 </head>
 <body>
 <header class="barre-outils">
@@ -42,6 +42,7 @@
     <label><input id="attendre" type="checkbox" checked> Le texte m'attend</label>
     <label title="Si tu lis plus vite que la bande, elle accélère pour te suivre"><input id="suivre" type="checkbox" checked> La bande me suit</label>
     <label><input id="enregistrer" type="checkbox" checked> Enregistrer la prise</label>
+    <label title="À la fin de chaque partie (## du script), la prise se met en pause : tu passes à la suivante, tu refais la dernière phrase ou toute la partie"><input id="par-partie" type="checkbox" checked> Pause à chaque partie</label>
     <label title="Quand tu appuies sur R, la lecture ratée est retirée de la prise (elle reste gardée à part dans le fichier)"><input id="couper" type="checkbox" checked> Retirer les phrases ratées (R)</label>
     <label><input id="montage" type="checkbox"> Repères de montage</label>
     <label title="Un lecteur fantôme lit le script tout seul : pour essayer sans micro"><input id="demo" type="checkbox"> Mode démo</label>
@@ -58,6 +59,16 @@
       <div class="piste" id="piste"></div>
       <div class="barre-synchro"></div>
       <div class="decompte" id="decompte"></div>
+      <div id="panneau-pause" class="panneau-pause" hidden>
+        <div id="titre-pause" class="titre-pause">En pause</div>
+        <div class="choix-pause">
+          <button id="pause-continuer" class="principal">▶ Continuer <kbd>Espace</kbd></button>
+          <button id="pause-phrase">↺ Refaire la dernière phrase <kbd>R</kbd></button>
+          <button id="pause-partie">↺ Refaire cette partie <kbd>P</kbd></button>
+          <button id="pause-terminer">■ Terminer la prise <kbd>T</kbd></button>
+        </div>
+        <p id="pause-phrase-texte" class="pause-phrase-texte"></p>
+      </div>
     </div>
     <div class="indicateurs">
       <div id="tempo-etat" class="tempo-etat neutre">Prêt</div>
@@ -73,9 +84,10 @@
     </div>
     <div class="commandes">
       <button id="demarrer" class="principal">▶ Démarrer <kbd>Espace</kbd></button>
+      <button id="terminer" hidden>■ Terminer la prise <kbd>T</kbd></button>
       <button id="reprise">↺ Reprendre la phrase <kbd>R</kbd></button>
       <button id="reecrire" title="Le réalisateur IA propose 3 façons plus naturelles de dire cette phrase">✎ Réécrire <kbd>E</kbd></button>
-      <span class="aide"><kbd>←</kbd><kbd>→</kbd> phrase précédente / suivante · <kbd>+</kbd><kbd>−</kbd> tempo · <kbd>F</kbd> mode cabine</span>
+      <span class="aide"><kbd>←</kbd><kbd>→</kbd> phrase précédente / suivante · <kbd>+</kbd><kbd>−</kbd> tempo · <kbd>F</kbd> mode cabine · <kbd>P</kbd> refaire la partie</span>
     </div>
     <div class="entendu">J'entends : <span id="entendu">—</span></div>
     <div id="souffleur" class="souffleur"></div>
@@ -124,13 +136,13 @@
 </dialog>
 
 <div id="toast" class="toast"></div>
-<script src="js/analyse.js?v=20261213-1"></script>
-<script src="js/alignement.js?v=20261213-1"></script>
-<script src="js/retouche.js?v=20261213-1"></script>
-<script src="js/moteur.js?v=20261213-1"></script>
-<script src="js/suivi.js?v=20261213-1"></script>
-<script src="js/projet.js?v=20261213-1"></script>
-<script src="js/ia.js?v=20261213-1"></script>
-<script src="app.js?v=20261213-1"></script>
+<script src="js/analyse.js?v=20261213-2"></script>
+<script src="js/alignement.js?v=20261213-2"></script>
+<script src="js/retouche.js?v=20261213-2"></script>
+<script src="js/moteur.js?v=20261213-2"></script>
+<script src="js/suivi.js?v=20261213-2"></script>
+<script src="js/projet.js?v=20261213-2"></script>
+<script src="js/ia.js?v=20261213-2"></script>
+<script src="app.js?v=20261213-2"></script>
 </body>
 </html>

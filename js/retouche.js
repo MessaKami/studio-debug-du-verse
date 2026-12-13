@@ -89,8 +89,9 @@
   // audio : Float32Array ; script : { jetons, phrases } ; bilan : celui du moteur (temps de la prise brute).
   // Renvoie { audio, coupes: [[début, fin]], retirees: [Float32Array], ratees: n } (coupes en secondes, prise brute).
   function couperReprises(audio, sr, script, bilan) {
-    const R = (bilan.evenements || []).filter((e) => e.type === "reprise");
-    if (!R.length) return { audio, coupes: [], retirees: [], ratees: 0 };
+    const R = (bilan.evenements || []).filter((e) => e.type === "reprise" && !e.partie);
+    const F = (bilan.coupes_forcees || []).filter(([a, b]) => b - a > 0.05);   // parties refaites (touche P)
+    if (!R.length && !F.length) return { audio, coupes: [], retirees: [], ratees: 0 };
     const phraseDe = (i) => (i < script.jetons.length ? script.jetons[i].s : script.phrases.length);
     const env = enveloppe(audio, sr);
     const { liste, seuil } = pauses(env);
@@ -127,6 +128,8 @@
       coupes = touchee ? [...avantDebut.filter((c) => c !== touchee), [touchee[0], fin]] : [...avantDebut, [debut, fin]];
       ciblePrec = cible;
     }
+    // Partie refaite : tout l'essai raté part, de son début (la reprise après la pause) jusqu'à la touche P.
+    if (F.length) coupes = fusionner(coupes.concat(F.map(([a, b]) => [Math.max(0, a), Math.min(audio.length / sr, b)])));
     if (!coupes.length) return { audio, coupes, retirees: [], ratees };
     // Montage : on garde ce qui est entre les coupes.
     const f = Math.round(FONDU * sr), morceaux = [], retirees = [];
@@ -148,6 +151,16 @@
       o += n;
     });
     return { audio: sortie.subarray(0, o), coupes, retirees, ratees };
+  }
+
+  // Coupes triées, celles qui se chevauchent réunies.
+  function fusionner(coupes) {
+    const res = [];
+    for (const [a, b] of coupes.filter(([x, y]) => y > x).sort((x, y) => x[0] - y[0])) {
+      const der = res[res.length - 1];
+      if (der && a <= der[1]) der[1] = Math.max(der[1], b); else res.push([a, b]);
+    }
+    return res;
   }
 
   // Temps de la prise brute → temps de la prise coupée (un instant dans une coupe va au raccord).
@@ -176,6 +189,6 @@
     return b;
   }
 
-  const API = { couperReprises, recalerBilan, recaler, pauses, enveloppe };
+  const API = { couperReprises, recalerBilan, recaler, pauses, enveloppe, fusionner };
   if (typeof module !== "undefined") module.exports = API; else window.Retouche = API;
 })();

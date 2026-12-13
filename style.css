@@ -70,8 +70,20 @@ main { display: grid; grid-template-columns: 1fr 340px; height: calc(100% - 58px
 .jeu { background: #ddd6f6; color: #3c3489; }
 .annonce.sous, .jeu.sous { top: 130px; font-size: 13px; padding: 2px 6px; border-radius: 3px; }
 .annonce.dessus, .jeu.dessus { top: 27px; font-size: 16px; padding: 3px 8px; border-radius: 4px; }
+.annonce.dessus::after { content: " ▸"; }   /* elle vaut pour la phrase qui suit */
 .barre-synchro { position: absolute; top: 0; bottom: 0; left: 28%; width: 3px; background: #e5534b;
   box-shadow: 0 0 8px rgba(229, 83, 75, .7); }
+/* Pause (Espace) et fin de partie : la bande est voilée, on choisit la suite. */
+.panneau-pause { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 10px; padding: 8px 16px; background: rgba(13, 17, 23, .9); text-align: center; }
+.panneau-pause[hidden] { display: none; }
+.titre-pause { font: 700 22px "Segoe UI", sans-serif; color: var(--texte); }
+.choix-pause { display: flex; gap: 6px 8px; flex-wrap: wrap; justify-content: center; }
+.choix-pause button { padding: 5px 10px; font-size: 14px; }
+.cabine .choix-pause button { padding: 8px 14px; font-size: 18px; }
+.pause-phrase-texte { margin: 0; max-width: 90%; font-size: 14px; font-style: italic; color: var(--doux);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cabine .titre-pause { font-size: 30px; }
 .decompte { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font: 700 96px "Bahnschrift", sans-serif; color: rgba(229, 83, 75, .85); pointer-events: none; }
 

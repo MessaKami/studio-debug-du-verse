@@ -36,13 +36,23 @@ Sans micro, coche **Mode démo** : un lecteur fantôme lit le script tout seul p
 
 | Touche | Action |
 |---|---|
-| `Espace` | Démarrer / arrêter |
+| `Espace` | Démarrer, puis mettre en pause et reprendre (rien n'est enregistré pendant la pause) |
+| `T` | Terminer la prise (bouton « ■ Terminer la prise ») |
 | `R` | Reprendre la phrase : le suivi repart de son début, et la lecture ratée sera retirée de la prise |
+| `P` | Refaire toute la partie en cours : tout l'essai raté, depuis le début de la partie, sera retiré de la prise |
 | `E` | Réécrire la phrase en cours avec l'IA |
 | `F` | Mode cabine : plein écran, seulement la bande et les phrases |
 | `←` `→` | Phrase précédente / suivante (à l'arrêt) |
 | `+` `−` | Tempo |
 
+- **Partie par partie** (« Pause à chaque partie », coché par défaut depuis le 13/12) : à la fin de chaque partie
+  (`##` du script), la prise se met en pause toute seule, dès que tu t'es tu. Un panneau sur la bande te propose de
+  passer à la partie suivante (`Espace`), de refaire la dernière phrase (`R`) ou toute la partie (`P`), ou de
+  terminer (`T`). La prise reste un seul fichier : les pauses n'y sont pas, les essais refaits en sont retirés.
+  Si tu avais déjà commencé la partie suivante avant la pause, elle repart de son début.
+- **Le ton s'annonce avant la phrase** : en mode voix, l'étiquette ambre (`[TON: …]`, `[TEMPO: …]`) finit juste
+  avant la phrase concernée, avec une flèche ▸, au-dessus de la fin de la phrase d'avant. Tu la vois venir et tu
+  changes de ton avant de commencer.
 - **Le texte suit ta voix** (par défaut depuis le 12/12) : comme les prompteurs à suivi vocal (PromptSmart et
   les autres), le texte avance quand tu parles et t'attend quand tu t'arrêtes. Aucun tempo imposé, aucune note
   « trop vite » : prends le temps de lire la phrase avant de la dire, et fais tes pauses où tu veux.
