@@ -16,6 +16,9 @@ const RYTHME_MIN = 0.85, RYTHME_MAX = 1.35;   // pendant la prise, la bande appr
 // Mode « le texte suit ma voix » (comme les prompteurs à suivi vocal) : pas de tempo imposé, le texte avance
 // quand tu parles et s'arrête quand tu t'arrêtes. Le calcul est dans js/suivi.js.
 const VOIX_LISSAGE = 3;     // la vitesse de la bande rejoint celle demandée en 1/3 s environ
+// Après un R, la bande rythmo reprend 1,5 s avant la phrase pour te donner l'élan. Quand le texte suit ta voix, elle se
+// pose juste avant le premier mot : avec 1,5 s, elle mettait près de 2 s à revenir à la phrase (prise du 13/12, 22 h 53).
+const RELANCE_VOIX = 0.3;
 const AVANCE_ANNONCE = 6;   // s sur le plan de la bande (≈ 17 mots à 175) : le ton de la phrase qui vient s'affiche tant d'avance
 const TEMPO_MIN = 110, TEMPO_MAX = 240;
 
@@ -566,7 +569,7 @@ function reprise(jetonForce) {
   moteur.reprise(cible);
   etat.lecteur = cible;
   if (etat.suiviVoix) etat.suiviVoix.repartir(cible, performance.now() / 1000);
-  etat.horloge = J[cible].debut - 1.5;
+  etat.horloge = J[cible].debut - (etat.voix ? RELANCE_VOIX : 1.5);
   etat.ecartLisse = 0;
   etat.historique = [];   // ton tempo se remesure après la reprise (le retour en arrière le fausserait)
   marquerDits(cible);
@@ -641,7 +644,7 @@ function refairePartie() {
   moteur.refairePartie(cible);
   etat.lecteur = cible;
   if (etat.suiviVoix) etat.suiviVoix.repartir(cible, performance.now() / 1000);
-  etat.horloge = J[cible].debut - 1.5;
+  etat.horloge = J[cible].debut - (etat.voix ? RELANCE_VOIX : 1.5);
   etat.ecartLisse = 0;
   etat.historique = [];
   marquerDits(cible);

@@ -13,6 +13,7 @@
     max: 3,         // vitesse maximale, en fois le plan
     seuil: 12,      // dB au-dessus du bruit de fond : tu parles
     maintien: 0.15, // s : un blanc plus court entre deux syllabes ne compte pas comme un arrêt
+    depart: 0.12,   // s de voix entendue après un départ ou un R : la bande repart sans attendre Chrome
   };
   const FENETRE = 4;     // s de paquets pour mesurer ton rythme
   const COUPURE = 1.5;   // s sans mot : tu t'es arrêté, le rythme se remesure à la reprise
@@ -24,8 +25,17 @@
       this.avecNiveau = false; this.parle = true; this.actif = 0; this.histoActif = [];
       this.repartir(0, 0);
     }
-    // Départ, R ou retour en arrière : on attend ton premier mot.
-    repartir(jeton, t) { this.jeton = jeton; this.t = t; this.histo = []; this.enMarche = false; this.cPaquet = this.actifA(t); }
+    // Départ, R ou retour en arrière : on attend ton premier mot, ou que le micro t'entende parler.
+    repartir(jeton, t) {
+      this.jeton = jeton; this.t = t; this.histo = []; this.enMarche = false; this.parVoix = false; this.cPaquet = this.actifA(t);
+    }
+    // La bande avance : Chrome a confirmé un mot depuis le départ, ou le micro t'entend parler depuis (0,12 s de voix).
+    // Après un R tu relis tout de suite, et attendre Chrome la faisait partir avec 3 à 5 mots de retard pendant une
+    // seconde (prise du 13/12 à 22 h 53, après chacun des cinq R). Ton allure d'avant le R est gardée.
+    marche(t) {
+      if (!this.enMarche && !this.parVoix && this.avecNiveau && this.parole(t) >= this.r.depart) this.parVoix = true;
+      return this.enMarche || this.parVoix;
+    }
     // Niveau du micro (dBFS), plusieurs fois par seconde : il dit tout de suite si tu parles, sans le retard de Chrome.
     niveau(db, t) {
       if (!this.avecNiveau) { this.avecNiveau = true; this.fond = db; this.tSon = -1e9; this.tNiveau = t; this.actif = 0; }
@@ -61,14 +71,14 @@
     parole(t) { return Math.max(0, (this.avecNiveau ? this.actif : t) - this.cPaquet); }
     // Là où tu en es probablement sur le plan, à l'instant t.
     cible(t) {
-      if (!this.enMarche) return this.debut(this.jeton) + 0.2;
+      if (!this.marche(t)) return this.debut(this.jeton) + 0.2;
       const { elan } = this.r;
       return this.debut(this.jeton) + this.allure * elan * (1 - Math.exp(-this.parole(t) / elan));
     }
     // Vitesse à donner à la bande (fois le plan) quand elle est en h.
     vitesse(h, t) {
       const { elan, rappel, max } = this.r;
-      const v = this.enMarche && this.parle ? this.allure * Math.exp(-this.parole(t) / elan) : 0;
+      const v = this.marche(t) && this.parle ? this.allure * Math.exp(-this.parole(t) / elan) : 0;
       return Math.max(0, Math.min(max, v + (this.cible(t) - h) * rappel));
     }
   }
